@@ -15,7 +15,7 @@ func TestTestImagesComeFromMirror(t *testing.T) {
 	}{
 		"postgres":   {testutil.PostgresImage, "ghcr.io/cloudnative-pg/postgresql:17-standard-trixie@sha256:4d0aac315c4d8c3202252bd06fea83b16951cc57234a7b610eeaa382ff4482d0"},
 		"embeddings": {testutil.EmbeddingsImage, "ghcr.io/huggingface/text-embeddings-inference:cpu-1.9@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d"},
-		"s3":         {testutil.S3Image, "ghcr.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"},
+		"s3":         {testutil.S3Image, "ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158"},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
