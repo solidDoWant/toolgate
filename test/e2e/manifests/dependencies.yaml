@@ -102,7 +102,7 @@ spec:
     spec:
       containers:
         - name: registry
-          image: ghcr.io/distribution/distribution:3.1.2@sha256:d106962e6fe3fa69c178cec77eeeee5edb626b8df6535b7bd6b95e658a0a5ca9
+          image: ghcr.io/distribution/distribution:3.1.4@sha256:94008c394651b45f139c049c66cb4cdeb419b58bbc209af22d89165896a3813f
           ports:
             - {name: registry, containerPort: 5000}
           readinessProbe:
