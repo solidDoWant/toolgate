@@ -4,7 +4,8 @@
 Instead of one LLM
 session that re-derives every cycle what is ready and dispatches subagents,
 this loop polls GitHub every minute, builds a priority-ordered job list in
-code, and keeps up to `slots` independent `claude -p` processes running:
+code, and keeps up to `slots` independent `claude -p` processes running (or
+`agy -p` ones when the backend is `agy`, see below):
 
   1. armed PR (auto-merge set) whose CI failed -> re-run once, then a worker
      (no re-run when the job log shows test assertion failures);
@@ -26,6 +27,12 @@ handoff report. Agents run in their own process sessions, so neither a
 scheduler crash nor another agent's death takes them down; on restart the
 scheduler re-adopts live jobs from .pm/scheduler/state.json.
 
+Backend: workers run on the Claude Code CLI by default. `--backend agy`, the
+`SCHED_BACKEND=agy` environment variable or `"backend": "agy"` in
+.pm/scheduler.json runs them on the Antigravity CLI instead. It reads the same
+playbooks, rules and skills through the `.agents/` directory. A session of
+one backend is never resumed by the other.
+
 Judgment (triage, /pm instructions, decisions, status reports, phase
 transitions) stays with an LLM: the planner (docs/agents/planner.md), which
 this loop runs periodically and on triggers in a reserved slot. The planner
@@ -33,12 +40,13 @@ never dispatches agents; it can hold issues/PRs
 (.pm/holds.json) and queue special jobs (.pm/queue/*.json).
 
 Usage:
-  scheduler.py run [--dry-run] [--once]   main loop (dry run: read live
+  scheduler.py run [--dry-run] [--once] [--backend claude|agy]
+                                          main loop (dry run: read live
                                           GitHub, print the queue, launch and
                                           write nothing)
   scheduler.py status                     print state (also sched-status)
   scheduler.py launch-test                run a noop job through the real
-                                          claude CLI, then resume it
+                                          worker CLI, then resume it
 
 Python 3 standard library only: it runs from the dev shell.
 """
@@ -82,6 +90,12 @@ DEFAULT_CONFIG = {
     "max_new_work_slots": 3,
     "poll_interval_s": 60,
     "model": "opus",
+    # Which CLI runs the workers: "claude" or "agy".
+    "backend": "claude",
+    # Settings of the agy backend. "model": null leaves the model to agy's own
+    # default. "role_models" maps a role to {"model", "effort"}; the claude
+    # model names above do not apply to agy.
+    "agy": {"model": None, "role_models": {}},
     # Per-role overrides of the model and reasoning effort ({role: {"model", "effort"}}).
     "role_models": {
         "merge-fixer": {"model": "sonnet", "effort": "low"},
@@ -170,6 +184,7 @@ DEFAULT_CONFIG = {
 }
 
 LIMIT_RE = re.compile(r"hit your (?:\w+ )?limit", re.I)
+AGY_MISSING_CONVERSATION_RE = re.compile(r'conversation "[^"]*" not found')
 HANDOFF_RE = re.compile(r"^\s*HANDOFF:\s*([a-z-]+)(?:\s+#?(\d+))?", re.M | re.I)
 HANDOFF_STATES = {"pr-ready", "incomplete", "blocked", "question", "done", "wait-pr"}
 STATUS_LABELS = ("status:triage", "status:todo", "status:in-progress", "status:in-review", "status:blocked")
@@ -1140,8 +1155,9 @@ def resume_prompt(job: Job, sess: dict) -> str:
 
 
 def parse_stream(path: Path) -> dict:
-    """Summarises a stream-json transcript: session id, final result and the
-    context size of the main thread's last turn."""
+    """Summarises a stream-json transcript of either backend: session id, final
+    result and the context size of the main thread's last turn. A claude event
+    has a "type", an agy event an "event"."""
     info = {"session_id": None, "result": None, "is_error": None, "api_error": None, "cost_usd": None,
             "context_tokens": None, "output_tokens": None, "num_turns": None, "assistant_turns": 0,
             "usage": None, "duration_ms": None}
@@ -1158,22 +1174,69 @@ def parse_stream(path: Path) -> dict:
                 ev = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            info["session_id"] = ev.get("session_id") or info["session_id"]
-            if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
-                usage = (ev.get("message") or {}).get("usage") or {}
-                ctx = sum(usage.get(k, 0) or 0 for k in ("input_tokens", "cache_read_input_tokens",
-                                                         "cache_creation_input_tokens", "output_tokens"))
+            if not isinstance(ev, dict):
+                continue
+            if "event" in ev:
+                apply_agy_event(info, ev)
+            else:
+                apply_claude_event(info, ev)
+    return info
+
+
+def apply_claude_event(info: dict, ev: dict) -> None:
+    info["session_id"] = ev.get("session_id") or info["session_id"]
+    if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
+        usage = (ev.get("message") or {}).get("usage") or {}
+        ctx = sum(usage.get(k, 0) or 0 for k in ("input_tokens", "cache_read_input_tokens",
+                                                 "cache_creation_input_tokens", "output_tokens"))
+        if ctx:
+            info["context_tokens"] = ctx
+        info["assistant_turns"] += 1
+    elif ev.get("type") == "result":
+        info.update(result=ev.get("result"), is_error=ev.get("is_error"), api_error=ev.get("api_error"),
+                    cost_usd=ev.get("total_cost_usd"), num_turns=ev.get("num_turns"),
+                    duration_ms=ev.get("duration_ms"))
+        usage = ev.get("usage") or {}
+        info["usage"] = {k: usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
+                                                   "cache_creation_input_tokens", "output_tokens")}
+
+
+def apply_agy_event(info: dict, ev: dict) -> None:
+    """agy's session is its conversation. Each finished model reply is a step
+    carrying that step's token usage; the result event has the final reply, or
+    the error. agy reports no cost."""
+    kind = ev.get("event")
+    if kind == "init":
+        info["session_id"] = ev.get("conversation_id") or info["session_id"]
+    elif kind == "step_update":
+        step = ev.get("step_update") or {}
+        info["session_id"] = step.get("conversation_id") or info["session_id"]
+        if step.get("step_type") == "agent_response" and step.get("state") == "DONE":
+            usage = step.get("usage") or {}
+            ctx = sum(usage.get(k, 0) or 0 for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
+            if ctx:
+                info["context_tokens"] = ctx
+            info["assistant_turns"] += 1
+    elif kind == "result":
+        res = ev.get("result") or {}
+        info["session_id"] = res.get("conversation_id") or info["session_id"]
+        failed = res.get("status") != "SUCCESS"
+        text = res.get("response") or ""
+        if failed:
+            text = res.get("error") or text
+        duration = res.get("duration_seconds")
+        duration_ms = int(duration * 1000) if isinstance(duration, (int, float)) and not isinstance(duration, bool) else None
+        usage = res.get("usage") or {}
+        if not failed:
+            if info["context_tokens"] is None:
+                ctx = sum(usage.get(k, 0) or 0 for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
                 if ctx:
                     info["context_tokens"] = ctx
-                info["assistant_turns"] += 1
-            elif ev.get("type") == "result":
-                info.update(result=ev.get("result"), is_error=ev.get("is_error"), api_error=ev.get("api_error"),
-                            cost_usd=ev.get("total_cost_usd"), num_turns=ev.get("num_turns"),
-                            duration_ms=ev.get("duration_ms"))
-                usage = ev.get("usage") or {}
-                info["usage"] = {k: usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
-                                                           "cache_creation_input_tokens", "output_tokens")}
-    return info
+            if not info["assistant_turns"] and (res.get("num_turns") or text):
+                info["assistant_turns"] = 1
+        info.update(result=text, is_error=failed, num_turns=res.get("num_turns"), duration_ms=duration_ms)
+        info["usage"] = {"input_tokens": usage.get("input_tokens"), "cache_read_input_tokens": usage.get("cache_read_tokens"),
+                         "cache_creation_input_tokens": None, "output_tokens": usage.get("output_tokens")}
 
 
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
@@ -1240,11 +1303,66 @@ def classify_exit(rc: int | None, info: dict, stderr_text: str) -> str:
     text = " ".join(str(x) for x in (info.get("result"), info.get("api_error"), stderr_text[-2000:]) if x)
     if info.get("api_error") == "usage_limit_reached" or LIMIT_RE.search(text):
         return "limit"
-    if "No conversation found" in stderr_text:
+    if ("No conversation found" in stderr_text or AGY_MISSING_CONVERSATION_RE.search(stderr_text)
+            or (info.get("is_error") and AGY_MISSING_CONVERSATION_RE.search(str(info.get("result") or "")))):
         return "resume-missing"
     if info.get("result") is not None and not info.get("is_error") and rc in (0, None):
         return "ok"
     return "failed"
+
+
+# --------------------------------------------------------------------------
+# Worker command lines
+
+BACKENDS = ("claude", "agy")
+# Roles with no playbook of their own: the planner reads docs/agents/planner.md
+# from its prompt, and the launch test's noop agent exists only in claude's
+# generated --agents file.
+AGY_NO_AGENT_ROLES = ("planner", "noop")
+
+
+def worker_command(backend: str, binary: str, *, prompt: str, role: str, model: str | None, effort: str | None,
+                   marker: str, session_id: str | None, resume: bool, agents_file: Path | None = None,
+                   log_file: Path | None = None) -> list:
+    """The command line of one worker job.
+
+    claude: the session id is chosen here (`--session-id`, or `--resume` to
+    continue) and `--name` carries the job marker. The playbooks come from
+    `agents_file` (`--agents`).
+    agy: a new conversation gets its id from agy, so only a resume names one
+    (`--conversation`). agy has no `--name`, so the marker rides in the
+    `--log-file` name. The playbooks are discovered from `.agents/agents` in
+    the worktree."""
+    if backend not in BACKENDS:
+        raise ValueError(f"unknown backend {backend!r}: want one of {', '.join(BACKENDS)}")
+    if backend == "agy":
+        cmd = [binary, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+        if model:
+            cmd += ["--model", model]
+        if effort:
+            cmd += ["--effort", effort]
+        if role not in AGY_NO_AGENT_ROLES:
+            cmd += ["--agent", role]
+        if resume and session_id:
+            cmd += ["--conversation", session_id]
+        if log_file:
+            cmd += ["--log-file", str(log_file)]
+        return cmd
+    cmd = [binary, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json",
+           "--verbose", "--model", model or "", "--name", marker]
+    if effort:
+        cmd += ["--effort", effort]
+    if role != "planner":
+        cmd += ["--agents", str(agents_file), "--agent", role]
+    cmd += ["--resume", session_id] if resume else ["--session-id", session_id]
+    return cmd
+
+
+def with_env_file(cmd: list, env_file: Path) -> list:
+    """Runs cmd after sourcing env_file (the dev shell) when it exists. claude
+    loads the file itself through CLAUDE_ENV_FILE; agy does not."""
+    script = '[ -r "$1" ] && . "$1" >/dev/null 2>&1; shift; exec "$@"'
+    return ["bash", "-c", script, "agy-env", str(env_file), *cmd]
 
 
 # --------------------------------------------------------------------------
@@ -1291,7 +1409,8 @@ def find_marker(marker: str) -> int | None:
 
 class Scheduler:
     def __init__(self, repo_dir: Path, dry_run: bool = False, github: GitHub | None = None,
-                 claude_bin: str | None = None, log_dir: Path | None = None, state_dir: Path | None = None,
+                 claude_bin: str | None = None, agy_bin: str | None = None,
+                 backend: str | None = None, log_dir: Path | None = None, state_dir: Path | None = None,
                  out=sys.stdout):
         self.repo = repo_dir
         self.pm = repo_dir / ".pm"
@@ -1304,6 +1423,10 @@ class Scheduler:
         self.event_log = self.log_dir / "scheduler.log"
         self.github = github or GitHub(self.cfg, dry_run=dry_run, log=self.event)
         self.claude = claude_bin or os.environ.get("SCHED_CLAUDE_BIN") or "claude"
+        self.agy = agy_bin or os.environ.get("SCHED_AGY_BIN") or "agy"
+        self.backend = backend or os.environ.get("SCHED_BACKEND") or self.cfg["backend"]
+        if self.backend not in BACKENDS:
+            raise ValueError(f"unknown backend {self.backend!r}: want one of {', '.join(BACKENDS)}")
         self.procs: dict = {}  # job id -> Popen (children of this process)
         self.state = self.load_state()
         self.script_hash = self.file_hash(SCRIPT)
@@ -1415,7 +1538,8 @@ class Scheduler:
         if reported and info["assistant_turns"]:
             sess["session_cost_usd"] = reported
         sess.update(role=run["role"], issue=run.get("issue"), pr=run.get("pr"), worktree=run.get("worktree"),
-                    last_trigger=run.get("trigger"), updated=iso(now))
+                    last_trigger=run.get("trigger"), updated=iso(now),
+                    backend=run.get("backend", "claude"))
         if info["assistant_turns"]:
             sess["session_id"] = info["session_id"] or run.get("session_id")
             sess["context_tokens"] = info["context_tokens"]
@@ -1595,6 +1719,8 @@ class Scheduler:
         threshold = (self.cfg["planner"]["resume_max_context_tokens"] if job.role == "planner"
                      else self.cfg["resume_max_context_tokens"])
         mode, why = decide_session(sess, threshold)
+        if mode == "resume" and sess.get("backend", "claude") != self.backend:
+            mode, why = "fresh", f"previous session ran on the {sess.get('backend', 'claude')} backend"
         wt, note = self.ensure_worktree(job, snap)
         job_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-{job.key.replace(':', '-')}"
         marker = f"sched-{job_id}"
@@ -1606,18 +1732,24 @@ class Scheduler:
             if not self.cfg["reviews"]:
                 prompt += ("\n\nReviews are off: no reviewer reads your PR. Do the self-check in your playbook's "
                            "step 8, then arm auto-merge on your pushed head yourself.")
-        session_id = sess["session_id"] if mode == "resume" else str(uuid.uuid4())
-        cmd = [self.claude, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "stream-json",
-               "--verbose", "--model", self.cfg["model"], "--name", marker]
-        override = model_override(self.cfg, job, snap)
-        if override.get("model"):
-            cmd[cmd.index("--model") + 1] = override["model"]
-        if override.get("effort"):
-            cmd += ["--effort", override["effort"]]
-        if job.role != "planner":
-            cmd += ["--agents", str(self.agents_file()), "--agent", job.role]
-        cmd += ["--resume", session_id] if mode == "resume" else ["--session-id", session_id]
-        log = self.log_dir / "jobs" / f"{job_id}.jsonl"
+        if mode == "resume":
+            session_id = sess["session_id"]
+        else:
+            session_id = str(uuid.uuid4()) if self.backend == "claude" else None  # agy picks its own
+        override = model_override(self.cfg if self.backend == "claude" else self.cfg["agy"], job, snap)
+        model = override.get("model") or (self.cfg["model"] if self.backend == "claude" else self.cfg["agy"].get("model"))
+        log_name = f"{job_id}.jsonl"
+        log = self.log_dir / "jobs" / log_name
+        if self.backend == "agy":
+            cmd = worker_command("agy", self.agy, prompt=prompt, role=job.role, model=model,
+                                 effort=override.get("effort"), marker=marker, session_id=session_id,
+                                 resume=mode == "resume", log_file=self.log_dir / "jobs" / f"{marker}.agy.log")
+            cmd = with_env_file(cmd, self.pm / "devenv.sh")
+        else:
+            cmd = worker_command("claude", self.claude, prompt=prompt, role=job.role, model=model,
+                                 effort=override.get("effort"), marker=marker, session_id=session_id,
+                                 resume=mode == "resume",
+                                 agents_file=self.agents_file() if job.role != "planner" else None)
         self.event("resume" if mode == "resume" else "fresh", job=job_id, key=job.key, role=job.role,
                    issue=job.issue, pr=job.pr, why=why, prev_context_tokens=(sess or {}).get("context_tokens"),
                    reason=job.reason)
@@ -1633,6 +1765,7 @@ class Scheduler:
         log.parent.mkdir(parents=True, exist_ok=True)
         run = {"key": job.key, "role": job.role, "issue": job.issue, "pr": job.pr, "marker": marker, "pid": None,
                "started": iso(now), "log": str(log), "worktree": str(wt), "mode": mode, "session_id": session_id,
+               "backend": self.backend,
                "trigger": job.trigger[:1000], "claims": list(job.claims), "locks": list(job.locks),
                "special_id": job.special_id, "tier": job.tier}
         # Record before spawning: a crash in between is recovered by marker.
@@ -1644,7 +1777,7 @@ class Scheduler:
         run["pid"] = proc.pid
         self.procs[job_id] = proc
         self.event("launch", job=job_id, key=job.key, role=job.role, issue=job.issue, pr=job.pr, mode=mode,
-                   pid=proc.pid, session_id=session_id, log=str(log))
+                   pid=proc.pid, session_id=session_id, log=str(log), backend=self.backend)
         self.save_state()
         return job_id
 
@@ -1939,9 +2072,14 @@ class Scheduler:
         if not jobs.is_dir():
             return
         files = sorted(jobs.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
-        live = {Path(r["log"]).name for r in self.state["running"].values()}
+        live = tuple(
+            prefix
+            for r in self.state["running"].values()
+            for prefix in (Path(r["log"]).stem, r.get("marker"))
+            if prefix
+        )
         for old in files[self.cfg["log_retention_files"]:]:
-            if old.with_suffix(".jsonl").name not in live:
+            if not live or not old.name.startswith(live):
                 old.unlink(missing_ok=True)
 
     # The poll ----------------------------------------------------------
@@ -2191,9 +2329,11 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="read live GitHub, print the queue; launch/write nothing")
     ap.add_argument("--once", action="store_true", help="one poll, then exit")
     ap.add_argument("--repo-dir", type=Path, default=DEFAULT_REPO_DIR)
+    ap.add_argument("--backend", choices=BACKENDS,
+                    help="CLI that runs the workers (default: SCHED_BACKEND, else the config's backend, else claude)")
     ap.add_argument("--state-dir", type=Path, help="state directory (default REPO/.pm/scheduler)")
     args = ap.parse_args(argv)
-    sched = Scheduler(args.repo_dir.resolve(), dry_run=args.dry_run, state_dir=args.state_dir)
+    sched = Scheduler(args.repo_dir.resolve(), dry_run=args.dry_run, state_dir=args.state_dir, backend=args.backend)
     if args.command == "status":
         print(sched.status_text())
         return 0

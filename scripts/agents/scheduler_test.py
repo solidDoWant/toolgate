@@ -514,6 +514,143 @@ class ParseTest(unittest.TestCase):
             self.assertEqual((info["session_id"], info["context_tokens"], info["cost_usd"], info["result"]),
                              ("S", 116, 0.5, "done"))
 
+    def test_parse_stream_reads_an_agy_transcript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.jsonl"
+            events = [
+                {"event": "init", "conversation_id": "C", "init": {"cwd": "/w"}},
+                {"event": "step_update", "step_update": {"conversation_id": "C", "step_index": 0, "state": "DONE",
+                                                         "step_type": "user_input"}},
+                {"event": "step_update", "step_update": {"conversation_id": "C", "step_index": 1, "state": "ACTIVE",
+                                                         "step_type": "agent_response", "text_delta": "par"}},
+                {"event": "step_update", "step_update": {"conversation_id": "C", "step_index": 1, "state": "DONE",
+                                                         "step_type": "agent_response",
+                                                         "usage": {"input_tokens": 100, "cache_read_tokens": 20,
+                                                                   "output_tokens": 5, "thinking_tokens": 3}}},
+                {"event": "step_update", "step_update": {"conversation_id": "C", "step_index": 2, "state": "DONE",
+                                                         "step_type": "tool", "tool_name": "run_command"}},
+                {"event": "step_update", "step_update": {"conversation_id": "C", "step_index": 3, "state": "DONE",
+                                                         "step_type": "agent_response",
+                                                         "usage": {"input_tokens": 30, "cache_read_tokens": 300,
+                                                                   "output_tokens": 7}}},
+                {"event": "result", "result": {"conversation_id": "C", "status": "SUCCESS",
+                                               "response": "Did it.\nHANDOFF: pr-ready\n", "duration_seconds": 1.5,
+                                               "num_turns": 2, "usage": {"input_tokens": 130, "cache_read_tokens": 320,
+                                                                         "output_tokens": 12}}},
+            ]
+            path.write_text("\n".join(json.dumps(e) for e in events) + "\nnot json\n")
+            info = s.parse_stream(path)
+        self.assertEqual((info["session_id"], info["context_tokens"], info["assistant_turns"]), ("C", 337, 2))
+        self.assertEqual((info["result"], info["is_error"], info["cost_usd"]), ("Did it.\nHANDOFF: pr-ready\n", False, None))
+        self.assertEqual((info["num_turns"], info["duration_ms"]), (2, 1500))
+        self.assertEqual(info["usage"]["cache_read_input_tokens"], 320)
+        self.assertEqual(s.classify_exit(0, info, ""), "ok")
+        self.assertEqual(s.parse_handoff(info["result"])["state"], "pr-ready")
+
+    def test_parse_stream_reports_an_agy_error_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.jsonl"
+            path.write_text(json.dumps({"event": "result", "result": {
+                "conversation_id": "C", "status": "ERROR", "response": "", "error": "model overloaded",
+                "num_turns": 0, "usage": {}, "finished_reason": "error"}}) + "\n")
+            info = s.parse_stream(path)
+        self.assertEqual((info["result"], info["is_error"], info["assistant_turns"]), ("model overloaded", True, 0))
+        self.assertEqual(s.classify_exit(1, info, ""), "failed")
+
+    def test_agy_error_naming_a_missing_conversation_means_the_session_is_gone(self):
+        self.assertEqual(s.classify_exit(1, {"result": 'conversation "C" not found', "is_error": True},
+                                         'error: conversation "C" not found'), "resume-missing")
+        self.assertEqual(s.classify_exit(1, {"result": 'conversation "C" not found', "is_error": True}, ""),
+                         "resume-missing")
+        self.assertEqual(s.classify_exit(0, {"result": 'Explained conversation "C" not found.', "is_error": False}, ""),
+                         "ok")
+
+    def test_parse_stream_falls_back_to_agy_result_usage_when_steps_omit_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.jsonl"
+            path.write_text(json.dumps({"event": "result", "result": {
+                "conversation_id": "C", "status": "SUCCESS", "response": "Done.\nHANDOFF: done\n",
+                "duration_seconds": 0.5, "num_turns": 1,
+                "usage": {"input_tokens": 40, "cache_read_tokens": 60, "output_tokens": 5}}}) + "\n")
+            info = s.parse_stream(path)
+        self.assertEqual((info["session_id"], info["context_tokens"], info["assistant_turns"]), ("C", 105, 1))
+        self.assertEqual((info["is_error"], info["duration_ms"]), (False, 500))
+
+    def test_parse_stream_of_a_missing_file_is_empty(self):
+        info = s.parse_stream(Path("/nonexistent/transcript.jsonl"))
+        self.assertEqual((info["session_id"], info["result"], info["assistant_turns"]), (None, None, 0))
+
+
+class WorkerCommandTest(unittest.TestCase):
+    def claude(self, **over):
+        args = dict(prompt="do it", role="issue-worker", model="sonnet", effort="medium", marker="sched-J",
+                    session_id="SID", resume=False, agents_file=Path("/state/agents.json"))
+        args.update(over)
+        return s.worker_command("claude", "claude", **args)
+
+    def agy(self, **over):
+        args = dict(prompt="do it", role="issue-worker", model=None, effort=None, marker="sched-J",
+                    session_id=None, resume=False, log_file=Path("/logs/sched-J.agy.log"))
+        args.update(over)
+        return s.worker_command("agy", "agy", **args)
+
+    def test_claude_starts_a_session_with_a_chosen_id(self):
+        self.assertEqual(self.claude(), [
+            "claude", "-p", "do it", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose",
+            "--model", "sonnet", "--name", "sched-J", "--effort", "medium", "--agents", "/state/agents.json",
+            "--agent", "issue-worker", "--session-id", "SID"])
+
+    def test_claude_resumes_by_session_id(self):
+        cmd = self.claude(resume=True)
+        self.assertEqual(cmd[-2:], ["--resume", "SID"])
+        self.assertNotIn("--session-id", cmd)
+
+    def test_claude_planner_runs_without_an_agent_or_effort(self):
+        cmd = self.claude(role="planner", effort=None)
+        for flag in ("--agent", "--agents", "--effort"):
+            self.assertNotIn(flag, cmd)
+
+    def test_agy_runs_a_print_job_with_stream_json_and_the_role_as_agent(self):
+        self.assertEqual(self.agy(), [
+            "agy", "-p", "do it", "--dangerously-skip-permissions", "--output-format", "stream-json",
+            "--agent", "issue-worker", "--log-file", "/logs/sched-J.agy.log"])
+
+    def test_agy_passes_model_and_effort_only_when_set(self):
+        cmd = self.agy(model="Claude Sonnet 5.5 (Medium)", effort="high")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "Claude Sonnet 5.5 (Medium)")
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
+        for flag in ("--model", "--effort"):
+            self.assertNotIn(flag, self.agy())
+
+    def test_agy_resumes_a_conversation_and_never_names_a_new_one(self):
+        cmd = self.agy(resume=True, session_id="CONV")
+        self.assertEqual(cmd[cmd.index("--conversation") + 1], "CONV")
+        for flag in ("--session-id", "--resume", "--name", "--agents", "--verbose"):
+            self.assertNotIn(flag, cmd)
+        self.assertNotIn("--conversation", self.agy())
+
+    def test_agy_planner_and_launch_test_use_no_agent(self):
+        for role in ("planner", "noop"):
+            self.assertNotIn("--agent", self.agy(role=role))
+
+    def test_agy_log_file_name_carries_the_job_marker(self):
+        cmd = self.agy()
+        self.assertIn("sched-J", " ".join(cmd))
+
+    def test_unknown_backend_is_rejected_by_worker_command(self):
+        with self.assertRaises(ValueError):
+            s.worker_command("gemini", "gemini", prompt="x", role="issue-worker", model=None, effort=None,
+                             marker="sched-J", session_id=None, resume=False)
+
+    def test_env_file_is_sourced_before_the_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "devenv.sh"
+            env_file.write_text("export FROM_DEV_SHELL=yes\n")
+            run = lambda path: subprocess.run(s.with_env_file(["sh", "-c", 'echo "[$FROM_DEV_SHELL] $1"', "x", "arg"], path),
+                                              capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(run(env_file), "[yes] arg")
+            self.assertEqual(run(Path(tmp) / "missing.sh"), "[] arg")
+
 
 # --------------------------------------------------------------------------
 # Scheduler with a fake claude and a throwaway repository
@@ -548,6 +685,36 @@ FAKE_CLAUDE = textwrap.dedent("""\
     emit({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost, "num_turns": 1,
           "result": os.environ.get("FAKE_CLAUDE_RESULT", "Did the thing.\\nHANDOFF: pr-ready"),
           "usage": {"input_tokens": 10}})
+""")
+
+
+FAKE_AGY = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    # Fake agy: appends its argv to $FAKE_AGY_CALLS and prints agy's stream-json
+    # events. $FAKE_AGY_MODE: ok | missing | crash.
+    import json, os, sys, uuid
+    args = sys.argv[1:]
+    with open(os.environ["FAKE_AGY_CALLS"], "a") as f:
+        f.write(json.dumps({"argv": args, "cwd": os.getcwd()}) + "\\n")
+    mode = os.environ.get("FAKE_AGY_MODE", "ok")
+    if mode == "crash":
+        print("boom", file=sys.stderr)
+        sys.exit(1)
+    cid = args[args.index("--conversation") + 1] if "--conversation" in args else "conv-" + uuid.uuid4().hex[:8]
+    def emit(ev):
+        print(json.dumps(ev), flush=True)
+    if mode == "missing":
+        print('error: conversation "%s" not found' % cid, file=sys.stderr)
+        emit({"event": "result", "result": {"conversation_id": cid, "status": "ERROR", "response": "",
+                                            "error": 'conversation "%s" not found' % cid, "num_turns": 0}})
+        sys.exit(1)
+    ctx = int(os.environ.get("FAKE_AGY_CONTEXT", "1000"))
+    emit({"event": "init", "conversation_id": cid, "init": {"cwd": os.getcwd()}})
+    emit({"event": "step_update", "step_update": {"conversation_id": cid, "step_index": 1, "state": "DONE",
+          "step_type": "agent_response", "usage": {"input_tokens": 10, "cache_read_tokens": ctx - 10, "output_tokens": 0}}})
+    emit({"event": "result", "result": {"conversation_id": cid, "status": "SUCCESS", "num_turns": 1,
+          "response": os.environ.get("FAKE_AGY_RESULT", "Did the thing.\\nHANDOFF: pr-ready\\n"),
+          "duration_seconds": 0.1}})
 """)
 
 
@@ -682,7 +849,8 @@ def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
 
 
-class SchedulerTest(unittest.TestCase):
+class SchedulerHarness(unittest.TestCase):
+    """Scheduler with a fake claude and a throwaway repository; the tests are in the subclasses."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -714,31 +882,6 @@ class SchedulerTest(unittest.TestCase):
         self.sched = s.Scheduler(self.repo, github=self.gh, claude_bin=str(fake), log_dir=root / "logs",
                                  out=io.StringIO())
         self.sched.housekeeping = lambda: None
-
-    def test_assertion_failure_skips_the_rerun(self):
-        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"}]
-        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
-        self.gh.logs = {7: ASSERTION_LOG}
-        self.sched.poll()
-        self.assertNotIn(("retest", 10, "run-99"), self.gh.writes)
-        self.assertEqual(self.sched.state["ci_logs"], {"7": True})
-        self.sched.poll()
-        self.assertEqual(self.gh.log_reads, [7])  # read once, then cached
-
-    def test_environment_failure_report_keeps_the_rerun(self):
-        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"}]
-        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
-        self.gh.logs = {7: "panic: test timed out after 10m0s\n--- FAIL: TestX (600.00s)\n"}
-        self.sched.poll()
-        self.assertIn(("retest", 10, "run-99"), self.gh.writes)
-
-    def test_unreadable_report_or_timed_out_stage_keeps_the_rerun(self):
-        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"},
-                  {"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 9, "conclusion": "TIMED_OUT"}]
-        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
-        self.sched.poll()  # check run 7's report is missing (404); 9 timed out, so its report is not read
-        self.assertEqual(self.gh.writes.count(("retest", 10, "run-99")), 1)
-        self.assertEqual(self.gh.log_reads, [7])
 
     def tearDown(self):
         for k, v in self.old_env.items():
@@ -772,6 +915,33 @@ class SchedulerTest(unittest.TestCase):
         # failure backoff: a planner that ran and exited between two polls would clear them.
         self.sched.state["planner"]["last_start"] = s.iso(s.now_utc())
         self.sched.state["failures"]["planner"] = {"next_allowed": "9999-01-01T00:00:00Z"}
+
+
+class SchedulerTest(SchedulerHarness):
+    def test_assertion_failure_skips_the_rerun(self):
+        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"}]
+        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
+        self.gh.logs = {7: ASSERTION_LOG}
+        self.sched.poll()
+        self.assertNotIn(("retest", 10, "run-99"), self.gh.writes)
+        self.assertEqual(self.sched.state["ci_logs"], {"7": True})
+        self.sched.poll()
+        self.assertEqual(self.gh.log_reads, [7])  # read once, then cached
+
+    def test_environment_failure_report_keeps_the_rerun(self):
+        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"}]
+        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
+        self.gh.logs = {7: "panic: test timed out after 10m0s\n--- FAIL: TestX (600.00s)\n"}
+        self.sched.poll()
+        self.assertIn(("retest", 10, "run-99"), self.gh.writes)
+
+    def test_unreadable_report_or_timed_out_stage_keeps_the_rerun(self):
+        failed = [{"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 7, "conclusion": "FAILURE"},
+                  {"name": "stage: e2e", "url": "https://x/1", "run": "run-99", "check_id": 9, "conclusion": "TIMED_OUT"}]
+        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, check="failure", auto=True, failed=failed)])
+        self.sched.poll()  # check run 7's report is missing (404); 9 timed out, so its report is not read
+        self.assertEqual(self.gh.writes.count(("retest", 10, "run-99")), 1)
+        self.assertEqual(self.gh.log_reads, [7])
 
     def test_launch_records_session_then_resumes_in_same_worktree(self):
         self.disable_planner()
@@ -1057,6 +1227,202 @@ class SchedulerTest(unittest.TestCase):
         self.assertNotIn("triage #50", prompt)
         self.assertEqual(self.sched.state["planner"]["pending"], [])
 
+    def test_an_agy_session_is_not_resumed_by_claude(self):
+        self.disable_planner()
+        self.sched.state["sessions"]["worker:1"] = {
+            "session_id": "conv-12345678", "context_tokens": 1000, "backend": "agy", "role": "issue-worker",
+            "issue": 1, "last_report": "Earlier agy work.\nHANDOFF: incomplete", "handoff": {"state": "incomplete"}}
+        self.gh.snap = snap([issue(1, status="status:in-progress")])
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[0]["argv"]
+        self.assertNotIn("--resume", argv)
+        self.assertIn("--session-id", argv)
+        self.assertIn("> Earlier agy work.", argv[argv.index("-p") + 1])
+        self.assertIn("agy backend", self.events("fresh")[-1]["why"])
+
+
+class AgyBackendTest(SchedulerHarness):
+    """The same scheduler on the agy backend, with a fake agy."""
+
+    def setUp(self):
+        super().setUp()
+        root = Path(self.tmp.name)
+        fake = root / "agy"
+        fake.write_text(FAKE_AGY)
+        fake.chmod(0o755)
+        self.calls = root / "agy-calls.jsonl"
+        for key, value in {"FAKE_AGY_CALLS": str(self.calls), "FAKE_AGY_MODE": "ok"}.items():
+            self.old_env.setdefault(key, os.environ.get(key))
+            os.environ[key] = value
+        for key in ("FAKE_AGY_CONTEXT", "FAKE_AGY_RESULT"):
+            self.old_env.setdefault(key, os.environ.get(key))
+        self.sched = s.Scheduler(self.repo, github=self.gh, agy_bin=str(fake), backend="agy", log_dir=root / "logs",
+                                 out=io.StringIO())
+        self.sched.housekeeping = lambda: None
+
+    def test_claude_is_the_default_backend(self):
+        old = {k: os.environ.pop(k, None) for k in ("SCHED_BACKEND",)}
+        try:
+            self.assertEqual(s.Scheduler(self.repo, github=self.gh, log_dir=Path(self.tmp.name) / "l").backend, "claude")
+            os.environ["SCHED_BACKEND"] = "agy"
+            self.assertEqual(s.Scheduler(self.repo, github=self.gh, log_dir=Path(self.tmp.name) / "l").backend, "agy")
+        finally:
+            for k, v in old.items():
+                if v is not None:
+                    os.environ[k] = v
+                else:
+                    os.environ.pop(k, None)
+
+    def test_unknown_backend_is_rejected(self):
+        with self.assertRaises(ValueError):
+            s.Scheduler(self.repo, github=self.gh, backend="gemini", log_dir=Path(self.tmp.name) / "l")
+
+    def test_launch_runs_agy_in_the_worktree_and_records_its_conversation(self):
+        self.disable_planner()
+        self.sched.poll()
+        self.wait_idle()
+        call = self.calls_made()[0]
+        argv = call["argv"]
+        self.assertEqual(Path(call["cwd"]).name, "issue-1")
+        self.assertEqual(argv[argv.index("--agent") + 1], "issue-worker")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+        for flag in ("--conversation", "--session-id", "--agents", "--resume"):
+            self.assertNotIn(flag, argv)
+        self.assertIn(("status", 1, "status:in-progress"), self.gh.writes)
+        sess = self.sched.state["sessions"]["worker:1"]
+        self.assertTrue(sess["session_id"].startswith("conv-"))
+        self.assertEqual((sess["backend"], sess["context_tokens"], sess["handoff"]["state"]),
+                         ("agy", 1000, "pr-ready"))
+        self.assertEqual(self.events("exit")[0]["outcome"], "ok")
+        self.assertIsNone(self.events("exit")[0]["cost_usd"])
+        # The job marker is in agy's command line (through the log file name), so a restarted
+        # scheduler can tell the job's process from a recycled pid.
+        run_log = argv[argv.index("--log-file") + 1]
+        self.assertIn("sched-", Path(run_log).name)
+
+    def test_the_conversation_is_resumed_while_its_context_is_small(self):
+        self.disable_planner()
+        self.sched.poll()
+        self.wait_idle()
+        conversation = self.sched.state["sessions"]["worker:1"]["session_id"]
+        self.gh.snap = snap([issue(1, status="status:in-review")],
+                            [pr(10, 1, head="a" * 40, reviews=[review("changes", "a" * 40)])])
+        self.sched.poll()
+        self.wait_idle()
+        call = self.calls_made()[1]
+        self.assertEqual(call["argv"][call["argv"].index("--conversation") + 1], conversation)
+        self.assertEqual(Path(call["cwd"]).name, "issue-1")
+        self.assertEqual([e["event"] for e in self.events_named("fresh", "resume")], ["fresh", "resume"])
+
+    def test_large_context_starts_a_new_conversation(self):
+        self.disable_planner()
+        os.environ["FAKE_AGY_CONTEXT"] = "200000"
+        self.sched.poll()
+        self.wait_idle()
+        self.gh.snap = snap([issue(1, status="status:in-review")],
+                            [pr(10, 1, head="a" * 40, reviews=[review("changes", "a" * 40)])])
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[1]["argv"]
+        self.assertNotIn("--conversation", argv)
+        self.assertIn("> Did the thing.", argv[argv.index("-p") + 1])
+
+    def test_a_claude_session_is_not_resumed_by_agy(self):
+        self.disable_planner()
+        self.sched.state["sessions"]["worker:1"] = {
+            "session_id": "claude-session", "context_tokens": 1000, "role": "issue-worker", "issue": 1,
+            "last_report": "Earlier work.\nHANDOFF: incomplete", "handoff": {"state": "incomplete"}}
+        self.gh.snap = snap([issue(1, status="status:in-progress")])
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[0]["argv"]
+        self.assertNotIn("--conversation", argv)
+        self.assertIn("claude backend", self.events("fresh")[-1]["why"])
+
+    def test_a_vanished_conversation_is_forgotten(self):
+        self.disable_planner()
+        self.sched.state["sessions"]["worker:1"] = {
+            "session_id": "gone", "context_tokens": 1000, "backend": "agy", "role": "issue-worker", "issue": 1}
+        self.gh.snap = snap([issue(1, status="status:in-progress")])
+        os.environ["FAKE_AGY_MODE"] = "missing"
+        self.sched.poll()
+        self.wait_idle()
+        self.assertEqual(self.events("exit")[-1]["outcome"], "resume-missing")
+        self.assertNotIn("session_id", self.sched.state["sessions"]["worker:1"])
+
+    def test_agy_model_comes_from_the_agy_settings_only(self):
+        self.disable_planner()
+        self.sched.cfg["agy"] = {
+            "model": "Claude Sonnet 5.5 (Medium)",
+            "role_models": {"issue-worker": {"model": "Gemini Carbon (High)", "effort": "medium"}},
+            "label_models": {"model:deep": {"model": "Gemini Neon (High)", "effort": "high"}},
+        }
+        self.gh.snap = snap([issue(1, labels=["model:opus"])])
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[0]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "Gemini Carbon (High)")
+        self.assertEqual(argv[argv.index("--effort") + 1], "medium")
+        for claude_model in ("sonnet", "opus"):
+            self.assertNotIn(claude_model, " ".join(argv))  # claude role_models and label_models do not leak into agy
+        self.gh.snap = snap([issue(2, labels=["model:deep"])])
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "Gemini Neon (High)")
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+
+    def test_agy_without_settings_leaves_the_model_to_agy(self):
+        self.disable_planner()
+        self.sched.poll()
+        self.wait_idle()
+        argv = self.calls_made()[0]["argv"]
+        for flag in ("--model", "--effort"):
+            self.assertNotIn(flag, argv)
+
+    def test_review_task_runs_agy_in_the_review_worktree(self):
+        self.disable_planner()
+        self.sched.cfg["reviews"] = True
+        os.environ["FAKE_AGY_RESULT"] = "**Verdict: merge**\nHANDOFF: done\n"
+        self.gh.snap = snap([issue(2, status="status:in-review")], [pr(10, 2, head="a" * 40, check="success")])
+        self.sched.poll()
+        self.wait_idle()
+        call = self.calls_made()[0]
+        argv = call["argv"]
+        self.assertEqual(Path(call["cwd"]).name, "review-10")
+        self.assertEqual(argv[argv.index("--agent") + 1], "pr-reviewer")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+        sess = self.sched.state["sessions"]["reviewer:pr-10"]
+        self.assertEqual((sess["backend"], sess["handoff"]["state"]), ("agy", "done"))
+
+    def test_prune_logs_keeps_a_running_agy_jobs_log_file(self):
+        jobs = self.sched.log_dir / "jobs"
+        jobs.mkdir(parents=True, exist_ok=True)
+        self.sched.cfg["log_retention_files"] = 2
+        job_id = "20261021T050000Z-worker-1"
+        marker = f"sched-{job_id}"
+        live_files = [jobs / f"{job_id}.jsonl", jobs / f"{job_id}.stderr", jobs / f"{marker}.agy.log"]
+        for index, path in enumerate(live_files):
+            path.write_text("live\n")
+            os.utime(path, (100 + index, 100 + index))
+        old_finished = jobs / "20261020T000000Z-worker-9.jsonl"
+        old_finished.write_text("old\n")
+        os.utime(old_finished, (50, 50))
+        for index in range(3):
+            recent = jobs / f"20261021T06000{index}Z-worker-3.jsonl"
+            recent.write_text("recent\n")
+            os.utime(recent, (200 + index, 200 + index))
+        self.sched.state["running"][job_id] = {"log": str(jobs / f"{job_id}.jsonl"), "marker": marker}
+        self.sched.prune_logs()
+        for path in live_files:
+            self.assertTrue(path.exists(), f"running job file was pruned: {path.name}")
+        self.assertFalse(old_finished.exists())
+
+    def events_named(self, *kinds):
+        log = self.sched.event_log
+        return [e for e in map(json.loads, log.read_text().splitlines()) if e["event"] in kinds] if log.exists() else []
+
 
 class GitHubPmCommentsTest(unittest.TestCase):
     def comment(self, cid, login, body, updated_at):
@@ -1084,6 +1450,99 @@ class GitHubPmCommentsTest(unittest.TestCase):
         url = next(a for a in args if a.startswith("repos/"))
         self.assertIn("since=2026-10-28T09%3A00%3A00Z", url)
         self.assertNotIn("+", url)
+
+
+class RepositoryDiscoveryConfigTest(unittest.TestCase):
+    def test_agents_md_reuses_claude_md_without_duplication(self):
+        repo = s.DEFAULT_REPO_DIR
+        agents_md = repo / "AGENTS.md"
+        claude_md = repo / "CLAUDE.md"
+        self.assertTrue(agents_md.is_symlink(), "AGENTS.md should symlink to CLAUDE.md rather than duplicating it")
+        self.assertEqual(agents_md.resolve(), claude_md.resolve())
+
+    def test_skills_manifest_points_at_claude_skills_without_duplication(self):
+        repo = s.DEFAULT_REPO_DIR
+        manifest_path = repo / ".agents" / "skills.json"
+        self.assertTrue(manifest_path.is_file())
+        manifest = json.loads(manifest_path.read_text())
+        entries = manifest.get("entries") or []
+        paths = [entry.get("path") for entry in entries if isinstance(entry, dict)]
+        self.assertIn(".claude/skills", paths)
+        skill_file = repo / ".claude" / "skills" / "simple-english" / "SKILL.md"
+        self.assertTrue(skill_file.is_file())
+        duplicated = list((repo / ".agents").glob("skills/**/SKILL.md"))
+        self.assertEqual(duplicated, [])
+
+    def test_agents_directory_exposes_all_playbooks_without_duplication(self):
+        repo = s.DEFAULT_REPO_DIR
+        agents_dir = repo / ".agents" / "agents"
+        claude_agents_dir = repo / ".claude" / "agents"
+        self.assertTrue(agents_dir.is_symlink(), ".agents/agents should symlink to .claude/agents")
+        self.assertEqual(agents_dir.resolve(), claude_agents_dir.resolve())
+        expected_roles = {"issue-worker", "merge-fixer", *s.DEFAULT_CONFIG["special_roles"]}
+        for role in expected_roles:
+            playbook = agents_dir / f"{role}.md"
+            self.assertTrue(playbook.is_file(), f"missing playbook for {role}")
+            self.assertEqual(playbook.resolve(), (claude_agents_dir / f"{role}.md").resolve())
+
+
+class SchedulerLoopScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.repo = root / "repo"
+        scripts_dir = self.repo / "scripts" / "agents"
+        scripts_dir.mkdir(parents=True)
+        loop_src = s.DEFAULT_REPO_DIR / "scripts" / "agents" / "scheduler-loop.sh"
+        self.loop = scripts_dir / "scheduler-loop.sh"
+        self.loop.write_text(loop_src.read_text())
+        self.loop.chmod(0o755)
+        self.recorded = root / "invocations.jsonl"
+        stub = scripts_dir / "scheduler.py"
+        stub.write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import json, os, pathlib, sys
+            with open({str(self.recorded)!r}, "a") as fh:
+                fh.write(json.dumps({{"argv": sys.argv[1:], "backend_env": os.environ.get("SCHED_BACKEND")}}) + "\\n")
+            (pathlib.Path({str(self.repo)!r}) / ".pm" / "STOP").write_text("")
+        """))
+        stub.chmod(0o755)
+        pm = self.repo / ".pm"
+        pm.mkdir(parents=True)
+        (pm / "devenv.sh").write_text(f'export PATH="{Path(sys.executable).parent}:$PATH"\n')
+        self.log_dir = root / "logs"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_loop(self, *args, env_over=None):
+        env = dict(os.environ, PM_LOG_DIR=str(self.log_dir))
+        env.pop("SCHED_BACKEND", None)
+        if env_over:
+            env.update(env_over)
+        return subprocess.run([str(self.loop), *args], cwd=self.repo, env=env, capture_output=True, text=True,
+                              timeout=15)
+
+    def test_rejects_unknown_backend_environment_variable(self):
+        proc = self.run_loop(env_over={"SCHED_BACKEND": "gemini"})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("SCHED_BACKEND must be claude or agy", proc.stderr)
+        self.assertFalse(self.recorded.exists())
+
+    def test_runs_scheduler_with_default_and_agy_backends(self):
+        proc = self.run_loop("--once")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        (self.repo / ".pm" / "STOP").unlink()
+        proc = self.run_loop("--once", env_over={"SCHED_BACKEND": "agy"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        calls = [json.loads(line) for line in self.recorded.read_text().splitlines()]
+        self.assertEqual(calls, [
+            {"argv": ["run", "--once"], "backend_env": None},
+            {"argv": ["run", "--once"], "backend_env": "agy"},
+        ])
+        loop_log = (self.log_dir / "scheduler-loop.log").read_text()
+        self.assertIn("backend from config", loop_log)
+        self.assertIn("backend agy", loop_log)
 
 
 if __name__ == "__main__":
