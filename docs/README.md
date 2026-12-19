@@ -69,6 +69,7 @@ docs/dev/
   e2e-tests.md             The e2e harness on kind, the test MCP server, the acceptance scoreboard.
   otlp-fixture.md          How the recorded Claude Code OTLP fixture was made.
   claude-code-integration.md  How toolgate gets the Claude Code session ID, with the test evidence.
+  antigravity-integration.md  How toolgate integrates with Google Antigravity, with the test evidence.
 
 docs/acceptance/
   phase-1.md               The owner's checklist for phase 1: the core gateway.

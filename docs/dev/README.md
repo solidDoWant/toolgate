@@ -16,6 +16,8 @@ toolgate is in early development. The pages on the architecture are not written 
 
 [Claude Code integration](claude-code-integration.md) tells how the client gets the Claude Code session ID.
 
+[Antigravity integration](antigravity-integration.md) records the integration findings for Google Antigravity (`agy`).
+
 Until then, read [`SPEC.md`](../../SPEC.md) and the design for the current phase in [`docs/design/`](../design/phase-1.md).
 
 ## The gateway image
