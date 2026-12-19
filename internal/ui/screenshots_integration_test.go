@@ -65,6 +65,7 @@ func seedScreenshotData(t *testing.T, env *uiEnv) (int64, int64) {
 	now := time.Now()
 
 	openSession := env.insertListedSession(t, "dave", "laptop-7f3a", "coder/main/laptop", "attested", "claude-code", 2, -1, true)
+	env.insertListedSession(t, "dave", "mcp.ag0123456789abcdef0123456789ab", "coder/main/antigravity", "attested", "antigravity-client v1.0.0", 1, -1, true)
 	env.insertListedSession(t, "dave", "ci-runner-12", "coder/main/ci", "user", "claude-code", 45, 30, false)
 	emptySession := env.insertListedSession(t, "dave", "scratch-0001", "coder/main/scratch", "user", "claude-code", 3, -1, false)
 

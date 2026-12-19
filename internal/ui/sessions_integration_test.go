@@ -268,10 +268,13 @@ func TestSessionPageSections(t *testing.T) {
 	page := readBody(t, response)
 
 	t.Run("the header shows where, client and tool search", func(t *testing.T) {
+		assert.Contains(t, page, "One client connection: its servers, what it may use, and its latest tool calls.")
+		assert.NotContains(t, page, "One Claude Code connection")
 		assert.Contains(t, page, "Coder workspace ws")
 		assert.Contains(t, page, "verified")
 		assert.Contains(t, page, "Claude Code 2.1.319")
-		assert.Contains(t, page, "helper")
+		assert.Contains(t, page, "plugin</span>")
+		assert.NotContains(t, page, "helper</span>")
 		assert.Contains(t, page, `Tool search</dt><dd class="m-0">on</dd>`)
 	})
 
@@ -296,4 +299,58 @@ func TestSessionPageSections(t *testing.T) {
 		assert.NotContains(t, page, "tool.search")
 		assert.Contains(t, page, `href="/ui/audit?session=sections"`)
 	})
+}
+
+func TestSessionPageDisplaysAntigravityAndConnectorModes(t *testing.T) {
+	t.Parallel()
+
+	env := startUIEnv(t, "admins")
+	user := env.insertSession(t, "modes-user", nil)
+
+	for _, test := range []struct {
+		name        string
+		sessionID   string
+		attestation string
+		clientInfo  string
+		wantClient  string
+		wantBadge   string
+	}{
+		{
+			name:        "Antigravity bridge session",
+			sessionID:   "mcp.a1b2c3d4e5f60718293a4b5c6d7e8f90",
+			attestation: "attested",
+			clientInfo:  `{"clientInfo":{"name":"antigravity-client","version":"v1.0.0"}}`,
+			wantClient:  "antigravity-client v1.0.0",
+			wantBadge:   "plugin</span>",
+		},
+		{
+			name:        "direct OAuth connector session",
+			sessionID:   "mcp.f0e1d2c3b4a5968778695a4b3c2d1e0f",
+			attestation: "user",
+			clientInfo:  `{"clientInfo":{"name":"claude.ai","version":"1.0"}}`,
+			wantClient:  "claude.ai 1.0",
+			wantBadge:   "connector</span>",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id := env.insertGatewaySession(t, "dave", test.sessionID, false)
+			_, err := env.pool.Exec(t.Context(),
+				`UPDATE sessions SET workspace = 'coder/dave/ws', attestation = $2 WHERE id = $1`, id, test.attestation)
+			require.NoError(t, err)
+			_, err = env.pool.Exec(t.Context(),
+				`INSERT INTO mcp_sessions (id, session_pk, principal, session_id, workspace, attestation, protocol_version, initialize_params)
+				 VALUES ($1, $2, 'dave', $3, 'coder/dave/ws', $4, '2025-11-25', $5::jsonb)`,
+				"mcp-"+test.sessionID, id, test.sessionID, test.attestation, test.clientInfo)
+			require.NoError(t, err)
+
+			response := get(t, user, fmt.Sprintf("%s/ui/sessions/%d", env.server.URL, id))
+			require.Equal(t, http.StatusOK, response.StatusCode)
+
+			page := readBody(t, response)
+			assert.Contains(t, page, "One client connection: its servers, what it may use, and its latest tool calls.")
+			assert.Contains(t, page, test.wantClient)
+			assert.Contains(t, page, test.wantBadge)
+			assert.NotContains(t, page, "helper</span>")
+		})
+	}
 }

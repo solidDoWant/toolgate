@@ -97,7 +97,8 @@ func TestWorkspacesPage(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.StatusCode)
 
 		page := readBody(t, response)
-		assert.Contains(t, page, "Choose which of your servers Claude Code can use on each machine.")
+		assert.Contains(t, page, "Choose which of your servers your clients can use on each machine.")
+		assert.NotContains(t, page, "Claude Code")
 		assert.Contains(t, page, "Machines without their own choice")
 		assert.Contains(t, page, "Other machines, such as your laptop")
 		assert.Contains(t, page, "coder/dave/blog")

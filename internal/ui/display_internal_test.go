@@ -7,8 +7,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/solidDoWant/toolgate/internal/auth"
 	"github.com/solidDoWant/toolgate/internal/store/db"
 )
+
+func TestConnectionModeOf(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		sessionID   string
+		attestation string
+		wantMode    string
+	}{
+		{"local session header unattested", "7f3a9c1e-1111-2222-3333-444444444444", auth.AttestationUser, modePlugin},
+		{"local session header attested", "7f3a9c1e-1111-2222-3333-444444444444", auth.AttestationAttested, modePlugin},
+		{"attested stdio bridge with mcp session id", "mcp.0123456789abcdef0123456789abcdef", auth.AttestationAttested, modePlugin},
+		{"direct oauth connector", "mcp.0123456789abcdef0123456789abcdef", auth.AttestationUser, modeConnector},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mode, help := connectionModeOf(db.Session{SessionID: test.sessionID, Attestation: test.attestation})
+			assert.Equal(t, test.wantMode, mode)
+			assert.NotEmpty(t, help)
+		})
+	}
+}
 
 func TestRelativeTime(t *testing.T) {
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)

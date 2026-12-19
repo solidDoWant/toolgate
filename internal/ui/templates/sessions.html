@@ -1,4 +1,4 @@
-{{define "heading"}}{{template "page-header" (dict "Title" "Sessions" "Summary" "Each Claude Code connection to the gateway, with what it can reach and what it did in the last hour.")}}{{end}}
+{{define "heading"}}{{template "page-header" (dict "Title" "Sessions" "Summary" "Each client connection to the gateway, with what it can reach and what it did in the last hour.")}}{{end}}
 {{define "content"}}
 {{template "filter-bar-start" (dict "Action" "/ui/sessions" "Label" "Filter sessions")}}
 <div><span class="field-label" id="state-label">Show</span>
@@ -19,7 +19,7 @@
 {{range .Data.Sessions}}<tr>
 <td data-label="Who">{{template "who" .Who}}</td>
 <td data-label="Where">{{template "ws" .WorkspaceLabel}} {{if .Verified}}<span class="badge badge-ok">verified</span>{{else}}<span class="badge badge-warn">unverified</span>{{end}}</td>
-<td data-label="Client"><span title="{{.SessionID}}">{{if .Client}}{{.Client}}{{else}}unknown client{{end}}</span> <span class="badge badge-neutral">{{if .Connector}}connector{{else}}helper{{end}}</span></td>
+<td data-label="Client"><span title="{{.SessionID}}">{{if .Client}}{{.Client}}{{else}}unknown client{{end}}</span> <span class="badge badge-neutral" title="{{.ConnectionHelp}}">{{.ConnectionMode}}</span></td>
 <td data-label="State">{{if eq .State.Name "resumable"}}<span class="badge badge-neutral" title="resumable until {{.State.Until.UTC}}">resumable</span>{{else}}<span class="badge {{if eq .State.Name "active"}}badge-ok{{else}}badge-neutral{{end}}">{{.State.Name}}</span>{{end}}<div class="mt-1 text-xs text-muted whitespace-nowrap">{{template "reltime" (since .LastSeenAt)}}</div></td>
 <td data-label="Servers">{{range .Servers}}<span class="badge badge-neutral">{{.}}</span> {{end}}<span class="running-instances">{{.Activity.RunningInstances}} running</span></td>
 <td data-label="Last hour" class="whitespace-nowrap text-xs"><a href="{{.Activity.AuditURL}}" class="badge badge-neutral no-underline">{{.Activity.ToolCalls}} calls</a> <a href="{{.Activity.AuditURL}}" class="badge {{if .Activity.Refusals}}badge-bad{{else}}badge-neutral{{end}} no-underline">{{.Activity.Refusals}} refused</a> <a href="/ui/approvals" class="badge {{if .Activity.PendingApprovals}}badge-warn{{else}}badge-neutral{{end}} no-underline">{{.Activity.PendingApprovals}} pending</a></td>
@@ -27,6 +27,6 @@
 </tr>
 {{end}}{{template "table-end"}}
 {{else}}
-{{template "empty-state" (dict "Text" "No sessions match. Sessions appear when Claude Code connects through the toolgate plugin." "ActionLabel" "Quick setup" "ActionHref" "/ui/setup")}}
+{{template "empty-state" (dict "Text" "No sessions match. Sessions appear when a client connects through the toolgate plugin or a connector." "ActionLabel" "Quick setup" "ActionHref" "/ui/setup")}}
 {{end}}
 {{end}}
