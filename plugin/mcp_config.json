@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "gw": {
+      "command": "toolgate",
+      "args": ["mcp"],
+      "timeoutSeconds": 660,
+      "tools": {
+        "toolgate_list_servers": {
+          "eager": true
+        },
+        "toolgate_enable_server": {
+          "eager": true
+        },
+        "toolgate_disable_server": {
+          "eager": true
+        },
+        "toolgate_server_status": {
+          "eager": true
+        },
+        "toolgate_find_tools": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

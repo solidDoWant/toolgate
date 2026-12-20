@@ -81,7 +81,7 @@ func TestInstallScriptPassesShellcheck(t *testing.T) {
 }
 
 // installEnv is a PATH holding only stubs and the basic tools the installer
-// needs, so a real claude or toolgate on the machine never runs.
+// needs, so a real claude, agy or toolgate on the machine never runs.
 type installEnv struct {
 	dir     string
 	bin     string
@@ -90,7 +90,7 @@ type installEnv struct {
 	install string
 }
 
-func newInstallEnv(t *testing.T, withClaude bool) installEnv {
+func newInstallEnv(t *testing.T, withClaude, withAgy bool) installEnv {
 	t.Helper()
 
 	if runtime.GOOS != "linux" {
@@ -122,6 +122,10 @@ esac
 
 	if withClaude {
 		logging("claude", "cat >> "+env.log+" 2>/dev/null || true\n")
+	}
+
+	if withAgy {
+		logging("agy", "")
 	}
 
 	script, err := renderInstallScript(sampleGateway, sampleVersion)
@@ -162,7 +166,7 @@ func (e installEnv) logged(t *testing.T) string {
 }
 
 func TestInstallScriptDryRunPrintsStepsAndPinsTheVersion(t *testing.T) {
-	env := newInstallEnv(t, true)
+	env := newInstallEnv(t, true, true)
 
 	output, err := env.run(t, "", "--dry-run")
 	require.NoError(t, err, output)
@@ -175,6 +179,7 @@ func TestInstallScriptDryRunPrintsStepsAndPinsTheVersion(t *testing.T) {
 	assert.Contains(t, output, "claude plugin marketplace add solidDoWant/toolgate")
 	assert.Contains(t, output, "claude plugin install toolgate@toolgate")
 	assert.Contains(t, output, "claude plugin configure toolgate@toolgate --values-stdin")
+	assert.Contains(t, output, "agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin")
 	assert.Contains(t, output, "configure --gateway "+sampleGateway)
 	assert.Contains(t, output, "offer to run: toolgate login")
 	assert.NotContains(t, output, "/latest/")
@@ -184,7 +189,7 @@ func TestInstallScriptDryRunPrintsStepsAndPinsTheVersion(t *testing.T) {
 }
 
 func TestInstallScriptDryRunWithoutClaudePrintsTheCommands(t *testing.T) {
-	env := newInstallEnv(t, false)
+	env := newInstallEnv(t, false, false)
 
 	output, err := env.run(t, "", "--dry-run")
 	require.NoError(t, err, output)
@@ -192,10 +197,13 @@ func TestInstallScriptDryRunWithoutClaudePrintsTheCommands(t *testing.T) {
 	assert.Contains(t, output, "claude was not found")
 	assert.Contains(t, output, "claude plugin install toolgate@toolgate")
 	assert.NotContains(t, output, "[dry run] claude")
+	assert.Contains(t, output, "agy was not found")
+	assert.Contains(t, output, "agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin")
+	assert.NotContains(t, output, "[dry run] agy")
 }
 
 func TestInstallScriptInstallsAVerifiedBinaryAndConfiguresIt(t *testing.T) {
-	env := newInstallEnv(t, true)
+	env := newInstallEnv(t, true, true)
 
 	// The curl stub writes this exact content as the binary.
 	content := fmt.Sprintf("#!/bin/sh\necho \"toolgate $*\" >> %s\n", env.log)
@@ -213,6 +221,7 @@ func TestInstallScriptInstallsAVerifiedBinaryAndConfiguresIt(t *testing.T) {
 	assert.Contains(t, logged, "claude plugin install toolgate@toolgate")
 	assert.Contains(t, logged, "claude plugin configure toolgate@toolgate --values-stdin")
 	assert.Contains(t, logged, `{"gateway_url":"`+sampleGateway+`"}`)
+	assert.Contains(t, logged, "agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin")
 	assert.Contains(t, logged, "toolgate configure --gateway "+sampleGateway)
 
 	// Running it again updates in place.
@@ -221,13 +230,14 @@ func TestInstallScriptInstallsAVerifiedBinaryAndConfiguresIt(t *testing.T) {
 }
 
 func TestInstallScriptAbortsOnChecksumMismatch(t *testing.T) {
-	env := newInstallEnv(t, true)
+	env := newInstallEnv(t, true, true)
 
 	output, err := env.run(t, strings.Repeat("0", 64))
 	require.Error(t, err)
 	assert.Contains(t, output, "checksum mismatch")
 	assert.NoFileExists(t, filepath.Join(env.install, "toolgate"))
 	assert.NotContains(t, env.logged(t), "claude")
+	assert.NotContains(t, env.logged(t), "agy")
 }
 
 func TestInstallEndpointServesTheScriptWithoutASession(t *testing.T) {
@@ -254,6 +264,7 @@ func TestSetupPageShowsTheGatewayURLAndLoadsCopyScriptFromTheGateway(t *testing.
 
 	body := recorder.Body.String()
 	assert.Contains(t, body, "curl -fsSL https://toolgate.example/install.sh | sh")
+	assert.Contains(t, body, "agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin")
 	assert.Contains(t, body, `<script src="/ui/static/copy.js" defer></script>`)
 	assert.NotContains(t, body, "<script>")
 	assert.NotContains(t, body, "For admins")

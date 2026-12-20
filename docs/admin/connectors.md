@@ -106,6 +106,21 @@ A GET stream of the connector stays open on one replica. When that replica stops
 
 Do not configure affinity on the `Mcp-Session-Id` header. Affinity does not make sessions more correct. It only means that fewer requests change the replica. The chart value `config.service.sessionAffinity` is `None` by default.
 
+## Antigravity direct OAuth
+
+Google Antigravity can connect directly to the MCP endpoint with OAuth 2.0 when a user has no local `toolgate` binary, or in Antigravity Remote Agents. Direct OAuth uses the same RFC 9728 protected resource metadata and the same `mcp.<Mcp-Session-Id>` unverified sessions as a claude.ai connector. It does not send `X-Toolgate-Attestation` or `X-Toolgate-Workspace`.
+
+Register these redirect URIs on the OAuth2 provider for Antigravity:
+
+- `https://antigravity.google/oauth-callback`
+- `https://antigravity.google.com/oauth/callback`
+
+If your identity provider supports Client ID Metadata Documents (CIMD), allow this metadata URL:
+
+- `https://antigravity.google/oauth/client-metadata.json`
+
+Otherwise create a confidential client and give users its client ID and secret. Add the client ID to `config.oidc.audience` in the same way as for claude.ai.
+
 ## What users need to know
 
 - Approval and step-up links point at `config.ui.publicURL`, which stays internal. A connector user opens these links in a browser that can reach the internal URL.
