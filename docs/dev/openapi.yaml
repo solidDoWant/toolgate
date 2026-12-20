@@ -271,6 +271,13 @@ paths:
       summary: List the caller's open sessions and their enabled servers
   /api/v1/settings:
     get:
+      parameters:
+      - description: 'Target client: claude-code (default) or antigravity'
+        in: query
+        name: client
+        schema:
+          description: 'Target client: claude-code (default) or antigravity'
+          type: string
       responses:
         "200":
           content:
@@ -279,6 +286,12 @@ paths:
                 additionalProperties: {}
                 type: object
           description: OK
+        "400":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Bad Request
         "401":
           content:
             text/plain:
@@ -291,7 +304,7 @@ paths:
               schema:
                 type: string
           description: Internal Server Error
-      summary: Get the merged Claude Code settings that match the caller
+      summary: Get the merged settings that match the caller for the requested client
   /api/v1/workspace-keys:
     get:
       responses:

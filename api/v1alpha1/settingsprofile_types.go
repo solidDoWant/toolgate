@@ -5,8 +5,17 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// SettingsProfile is a fragment of Claude Code settings handed to the
-// clients its selector matches.
+// Supported target clients for SettingsProfile.
+const (
+	// SettingsClientClaudeCode targets Claude Code (~/.claude/settings.json).
+	SettingsClientClaudeCode = "claude-code"
+	// SettingsClientAntigravity targets Google Antigravity CLI
+	// (~/.gemini/antigravity-cli/settings.json).
+	SettingsClientAntigravity = "antigravity"
+)
+
+// SettingsProfile is a fragment of client settings handed to the clients its
+// selector matches.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -22,12 +31,21 @@ type SettingsProfile struct {
 
 // SettingsProfileSpec holds the settings and who gets them.
 type SettingsProfileSpec struct {
+	// Client names the client schema this profile targets: claude-code
+	// (default) or antigravity.
+	// +optional
+	// +kubebuilder:default=claude-code
+	// +kubebuilder:validation:XValidation:rule="self in ['claude-code', 'antigravity']",message="client must be one of claude-code, antigravity"
+	Client string `json:"client,omitempty"`
+
 	// Selector says which identities get the profile.
 	// +optional
 	Selector ProfileSelector `json:"selector,omitempty"`
 
-	// Settings is a Claude Code settings fragment (permissions, env, hooks
-	// and other keys), merged into the client's settings.json.
+	// Settings is a client settings fragment merged into the targeted
+	// client's settings.json. Claude Code profiles use keys such as
+	// permissions, env, and hooks; Antigravity profiles use Antigravity CLI
+	// keys such as verbosity, usageIndicators, altScreenMode, and showTips.
 	// +required
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields

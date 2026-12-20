@@ -412,17 +412,22 @@ To see your keys, run `toolgate workspace keys list`. It prints the columns `NAM
 
 ## Settings from your admin
 
-Your admin can give you Claude Code settings, for example permissions or environment variables. When a Claude Code session starts, the plugin runs `toolgate hook session-start`. This command gets the settings for you from the gateway and writes them into `~/.claude/settings.json`.
+Your admin can give you client configuration, for example permissions or environment variables for Claude Code, or display preferences for Google Antigravity CLI.
 
-toolgate changes only the settings that it wrote before. It keeps a list of these settings and their values in the file `toolgate/owned-settings.json` in your user configuration directory. The rules are:
+- For Claude Code, the plugin runs `toolgate hook session-start` when a session starts. It writes into `~/.claude/settings.json` and records owned keys in `toolgate/owned-settings.json` in your user configuration directory.
+- For Google Antigravity CLI, the plugin runs `toolgate hook session-start --client antigravity` when a session starts. It writes into `~/.gemini/antigravity-cli/settings.json` and records owned keys in `toolgate/owned-settings-antigravity.json` in your user configuration directory.
 
-- If you change a setting that toolgate wrote, toolgate does not change it again. At the start of the session, toolgate tells Claude Code the names of these settings.
-- If your admin removes a setting, toolgate removes it from your file. If you changed that setting, toolgate keeps your value.
-- toolgate does not touch the other settings in the file.
+The two files are separate. An update for one client never modifies the file of the other client.
 
-To get the value from your admin again, delete your value from `~/.claude/settings.json`. If toolgate never wrote the setting, it does not replace a value that is already in the file.
+toolgate changes only the keys that it wrote before. The rules are:
 
-If you are not signed in, the session starts as usual, and Claude Code tells you to run `toolgate login`.
+- If you change a key that toolgate wrote, toolgate does not change it again. At the start of the session, toolgate tells the client the names of these keys.
+- If your admin removes a key, toolgate removes it from your file. If you changed that key, toolgate keeps your value.
+- toolgate does not touch the other keys in the file.
+
+To get the value from your admin again, delete your value from the client's `settings.json`. If toolgate never wrote the key, it does not replace a value that is already in the file.
+
+If you are not signed in, the session starts as usual, and the client tells you to run `toolgate login`.
 
 ## When toolgate refuses a call
 

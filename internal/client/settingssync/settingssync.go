@@ -1,5 +1,5 @@
-// Package settingssync merges the settings fragment the gateway serves into
-// Claude Code's settings file, changing only the keys toolgate owns.
+// Package settingssync merges the settings fragment the gateway serves into a
+// client's settings file, changing only the keys toolgate owns.
 package settingssync
 
 import (
@@ -18,14 +18,19 @@ import (
 )
 
 // OwnedFileName is the file, in the toolgate configuration directory, that
-// records the value toolgate last wrote for each key it owns.
+// records the value toolgate last wrote for each Claude Code key it owns.
 const OwnedFileName = "owned-settings.json"
+
+// AntigravityOwnedFileName is the file, in the toolgate configuration
+// directory, that records the value toolgate last wrote for each Google
+// Antigravity CLI key it owns.
+const AntigravityOwnedFileName = "owned-settings-antigravity.json"
 
 // MaxFileBytes bounds the settings and owned-settings files Sync reads.
 const MaxFileBytes = 4 << 20
 
-// Key is a settings key: a top-level key, or a top-level key from
-// settings.NestedKeys followed by one key inside it.
+// Key is a settings key: a top-level key, or a top-level key from the
+// client's nested keys followed by one key inside it.
 type Key []string
 
 // String joins the key with dots, for reports.
@@ -54,15 +59,23 @@ type ownedFile struct {
 	Keys []ownedEntry `json:"keys"`
 }
 
-// Sync merges profile (the gateway's merged settings) into the settings file
-// at settingsPath. ownedPath records what toolgate wrote last time. For each
-// key, Sync writes the profile's value only when the file still holds the
-// value toolgate last wrote, or when toolgate never wrote the key and the
-// file doesn't have it. A key toolgate owns that the profile no longer sets
-// is removed when the file still holds toolgate's value, and is no longer
-// owned either way. Every key Sync can't change is reported as user-changed.
-// Both files are written atomically, and only when something changed.
+// Sync merges profile (the gateway's merged Claude Code settings) into the
+// settings file at settingsPath using settings.NestedKeys.
 func Sync(settingsPath, ownedPath string, profile map[string]json.RawMessage) (Result, error) {
+	return SyncWithNestedKeys(settingsPath, ownedPath, profile, settings.NestedKeys)
+}
+
+// SyncWithNestedKeys merges profile (the gateway's merged settings) into the
+// settings file at settingsPath, merging the keys in nestedKeys one level
+// deeper and replacing all other top-level keys whole. ownedPath records what
+// toolgate wrote last time. For each key, SyncWithNestedKeys writes the
+// profile's value only when the file still holds the value toolgate last
+// wrote, or when toolgate never wrote the key and the file doesn't have it. A
+// key toolgate owns that the profile no longer sets is removed when the file
+// still holds toolgate's value, and is no longer owned either way. Every key
+// SyncWithNestedKeys can't change is reported as user-changed. Both files are
+// written atomically, and only when something changed.
+func SyncWithNestedKeys(settingsPath, ownedPath string, profile map[string]json.RawMessage, nestedKeys []string) (Result, error) {
 	var result Result
 
 	current, mode, err := readObject(settingsPath)
@@ -70,12 +83,12 @@ func Sync(settingsPath, ownedPath string, profile map[string]json.RawMessage) (R
 		return result, err
 	}
 
-	owned, err := readOwned(ownedPath)
+	owned, err := readOwned(ownedPath, nestedKeys)
 	if err != nil {
 		return result, err
 	}
 
-	wanted := flatten(profile)
+	wanted := flatten(profile, nestedKeys)
 	nextOwned := []ownedEntry{}
 	changed := false
 
@@ -153,12 +166,12 @@ func Sync(settingsPath, ownedPath string, profile map[string]json.RawMessage) (R
 }
 
 // flatten splits profile into its keys, sorted.
-func flatten(profile map[string]json.RawMessage) []ownedEntry {
+func flatten(profile map[string]json.RawMessage, nestedKeys []string) []ownedEntry {
 	entries := []ownedEntry{}
 
 	for key, value := range profile {
 		var inner map[string]json.RawMessage
-		if slices.Contains(settings.NestedKeys, key) && json.Unmarshal(value, &inner) == nil && inner != nil {
+		if slices.Contains(nestedKeys, key) && json.Unmarshal(value, &inner) == nil && inner != nil {
 			for innerKey, innerValue := range inner {
 				entries = append(entries, ownedEntry{Key: Key{key, innerKey}, Value: innerValue})
 			}
@@ -293,7 +306,7 @@ func readObject(path string) (map[string]json.RawMessage, fs.FileMode, error) {
 	return object, mode, nil
 }
 
-func readOwned(path string) ([]ownedEntry, error) {
+func readOwned(path string, nestedKeys []string) ([]ownedEntry, error) {
 	content, _, err := readBounded(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -311,7 +324,7 @@ func readOwned(path string) ([]ownedEntry, error) {
 	valid := owned.Keys[:0]
 
 	for _, entry := range owned.Keys {
-		if len(entry.Key) == 1 || len(entry.Key) == 2 && slices.Contains(settings.NestedKeys, entry.Key[0]) {
+		if len(entry.Key) == 1 || len(entry.Key) == 2 && slices.Contains(nestedKeys, entry.Key[0]) {
 			valid = append(valid, entry)
 		}
 	}

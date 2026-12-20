@@ -130,7 +130,7 @@ All are in API group `toolgate.soliddowant.dev`, version `v1alpha1`. The chart i
 
 - **`MCPServerTemplate`** (namespaced, in the namespaces the gateway is configured to watch): one catalog entry (see "Catalog entries and instances").
 - **`ToolgateRule`**: a standing block rule (see "Policy").
-- **`SettingsProfile`**: Claude Code settings handed to clients (see "Client: CLI and Claude Code plugin").
+- **`SettingsProfile`**: client settings handed to Claude Code or Google Antigravity CLI clients (see "Client: CLI and Claude Code plugin").
 - **`TokenExchange`** (namespaced, in the catalog namespaces): an OAuth token exchange that templates in the same namespace use as `${exchange:NAME}`. A template can't use one from another namespace. The gateway uses it only if its `tokenURL` is on the chart-only allow-list (by default the token endpoints of the user OIDC issuers), and checks the list again before each exchange. It trusts the chart's one CA bundle (`config.tokenExchange.caFile`) or the system roots. Edits apply from the next exchange. Its `Valid` condition gives the reason when it is not valid, and a template that uses a missing or invalid one is invalid.
 
 Every resource is validated by CEL rules in its CRD and again when toolgate reads it. An invalid resource is skipped, with the reason in its `status.conditions` and in the log. For an `MCPServerTemplate`, the condition is `Valid`. Its status is `False` and its message gives the reason. A previously valid version keeps working until a valid replacement arrives.
@@ -333,12 +333,17 @@ Every event carries principal, workspace, session, attestation, server, tool, tr
 - `userConfig` for `gateway_url`;
 - a short skill telling the model how to use the meta tools: list first, enable what the task needs, disable when done.
 
-**Settings sync.** A `SettingsProfile` holds a fragment of Claude Code settings (`permissions`, `env`, `hooks`, and other keys) and a selector (groups, principals, attestation). The hook fetches the merged profile for the identity from `/api/v1/settings` and merges it into `~/.claude/settings.json`:
-- It changes only keys it owns, recorded in `~/.config/toolgate/owned-settings.json`.
-- A key the user changed by hand since the last sync is left alone and reported.
-- A key removed from the profile is removed from the file.
+**Settings sync.** A `SettingsProfile` holds a target `spec.client` (`claude-code` default, or `antigravity`), a client settings fragment, and a selector (groups, principals, attestation). The two client schemas stay separate. `GET /api/v1/settings` returns only matching `claude-code` profiles, and `GET /api/v1/settings?client=antigravity` returns only matching `antigravity` profiles. An unsupported `client` value is rejected by CRD CEL validation, skipped with a warning when read from Kubernetes, and answered with `400 Bad Request` on the HTTP API.
 
-Claude Code reloads the settings file during the session. Hooks delivered this way run commands on the user's machine, so the docs warn admins that a profile is code execution on every client.
+- For Claude Code (`claude-code`), `toolgate hook session-start` merges the profile into `~/.claude/settings.json` with one-level nested merging for `permissions` and `env`. It records owned keys in `~/.config/toolgate/owned-settings.json`.
+- For Google Antigravity CLI (`antigravity`), `toolgate hook session-start --client antigravity` merges the profile into `~/.gemini/antigravity-cli/settings.json`, replacing top-level keys whole. It records owned keys in `~/.config/toolgate/owned-settings-antigravity.json`.
+
+For both clients:
+- It changes only keys it owns.
+- A key the user changed by hand since the last sync is left alone and reported.
+- A key removed from the profile is removed from the file when the file still holds toolgate's value.
+
+Claude Code reloads the settings file during the session. Hooks delivered in a `claude-code` profile run commands on the user's machine, so the docs warn admins that a profile is code execution on every client. Antigravity does not load hooks from `settings.json`.
 
 ## 14. Web UI
 

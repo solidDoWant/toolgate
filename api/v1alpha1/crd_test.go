@@ -83,3 +83,15 @@ func TestCRDDefaultsServerEnvironmentToOptIn(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, toolEnvironments, "default", "a tool's environments inherits the server's value")
 }
+
+func TestCRDDefaultsSettingsProfileClientAndValidatesValues(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(crdDir, crdFiles["SettingsProfile"]))
+	require.NoError(t, err)
+
+	var crd map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &crd))
+
+	clientField := field(t, crd, "spec", "versions", 0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "client")
+	assert.Equal(t, "claude-code", field(t, clientField, "default"))
+	assert.Equal(t, "self in ['claude-code', 'antigravity']", field(t, clientField, "x-kubernetes-validations", 0, "rule"))
+}

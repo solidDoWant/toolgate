@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/solidDoWant/toolgate/api/v1alpha1"
 	"github.com/solidDoWant/toolgate/internal/client/headers"
 	"github.com/solidDoWant/toolgate/internal/client/login"
 	"github.com/solidDoWant/toolgate/internal/client/settingssync"
@@ -149,28 +151,23 @@ func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, st
 	return 0
 }
 
-// antigravitySessionStart checks attestation and user credentials without
-// writing a PID session file or modifying ~/.claude/settings.json or
-// ~/.gemini/config/config.json. It returns an empty string when healthy.
+// antigravitySessionStart checks attestation and user credentials, then syncs
+// Antigravity CLI settings into ~/.gemini/antigravity-cli/settings.json using
+// owned-settings-antigravity.json. It never writes a PID session file or
+// modifies ~/.claude/settings.json or ~/.gemini/config/config.json. It returns
+// an empty string when healthy with no warnings.
 func antigravitySessionStart(ctx context.Context, getenv func(string) string) string {
-	if _, err := attestationSource(getenv).Token(ctx); err != nil {
-		return "toolgate: the attestation failed (" + err.Error() + ")."
+	attested, err := attestationSource(getenv).Token(ctx)
+	if err != nil {
+		return "toolgate: the attestation failed, so the settings profile was not fetched (" + err.Error() + ")."
 	}
 
 	if source := tokenCommandSource(getenv); source.Command != "" {
-		if _, err := tokenCommandGateway(ctx, getenv, source); err != nil {
-			return "toolgate: the token command failed (" + err.Error() + ")."
-		}
-
-		return ""
+		return strings.Join(tokenCommandSettingsNotes(ctx, getenv, source, attested, v1alpha1.SettingsClientAntigravity), "\n")
 	}
 
 	if socket := spiffe.Socket(getenv); socket != "" {
-		if _, err := spiffeGateway(ctx, getenv, socket); err != nil {
-			return "toolgate: the SPIFFE sign-in failed (" + err.Error() + ")."
-		}
-
-		return ""
+		return strings.Join(spiffeSettingsNotes(ctx, getenv, socket, attested, v1alpha1.SettingsClientAntigravity), "\n")
 	}
 
 	dir, err := configDir(getenv)
@@ -180,9 +177,11 @@ func antigravitySessionStart(ctx context.Context, getenv func(string) string) st
 
 	clientSettings, err := login.LoadSettings(dir)
 	if err == nil {
-		_, err = headers.AccessToken(ctx, nil, clientSettings, tokenStoreFor(dir, clientSettings))
+		var accessToken string
+
+		accessToken, err = headers.AccessToken(ctx, nil, clientSettings, tokenStoreFor(dir, clientSettings))
 		if err == nil {
-			return ""
+			return strings.Join(syncSettingsForClient(ctx, getenv, clientSettings.Gateway, accessToken, attested, dir, v1alpha1.SettingsClientAntigravity), "\n")
 		}
 	}
 
@@ -212,11 +211,11 @@ func sessionStart(ctx context.Context, getenv func(string) string, stdin io.Read
 	}
 
 	if source := tokenCommandSource(getenv); source.Command != "" {
-		return strings.Join(append(notes, tokenCommandSettingsNotes(ctx, getenv, source, attested)...), "\n")
+		return strings.Join(append(notes, tokenCommandSettingsNotes(ctx, getenv, source, attested, v1alpha1.SettingsClientClaudeCode)...), "\n")
 	}
 
 	if socket := spiffe.Socket(getenv); socket != "" {
-		return strings.Join(append(notes, spiffeSettingsNotes(ctx, getenv, socket, attested)...), "\n")
+		return strings.Join(append(notes, spiffeSettingsNotes(ctx, getenv, socket, attested, v1alpha1.SettingsClientClaudeCode)...), "\n")
 	}
 
 	dir, err := configDir(getenv)
@@ -230,7 +229,7 @@ func sessionStart(ctx context.Context, getenv func(string) string, stdin io.Read
 
 		accessToken, err = headers.AccessToken(ctx, nil, clientSettings, tokenStoreFor(dir, clientSettings))
 		if err == nil {
-			notes = append(notes, syncSettings(ctx, getenv, clientSettings.Gateway, accessToken, attested, dir)...)
+			notes = append(notes, syncSettingsForClient(ctx, getenv, clientSettings.Gateway, accessToken, attested, dir, v1alpha1.SettingsClientClaudeCode)...)
 
 			return strings.Join(notes, "\n")
 		}
@@ -245,7 +244,7 @@ func sessionStart(ctx context.Context, getenv func(string) string, stdin io.Read
 
 // spiffeSettingsNotes syncs the settings with a JWT-SVID. It never falls
 // back to the stored sign-in.
-func spiffeSettingsNotes(ctx context.Context, getenv func(string) string, socket, attested string) []string {
+func spiffeSettingsNotes(ctx context.Context, getenv func(string) string, socket, attested, targetClient string) []string {
 	access, err := spiffeGateway(ctx, getenv, socket)
 	if err != nil {
 		return []string{"toolgate: the SPIFFE sign-in failed (" + err.Error() + ")."}
@@ -256,12 +255,12 @@ func spiffeSettingsNotes(ctx context.Context, getenv func(string) string, socket
 		return []string{"toolgate: " + err.Error()}
 	}
 
-	return syncSettings(ctx, getenv, access.gateway, access.accessToken, attested, dir)
+	return syncSettingsForClient(ctx, getenv, access.gateway, access.accessToken, attested, dir, targetClient)
 }
 
 // tokenCommandSettingsNotes syncs the settings with the token from
 // TOOLGATE_TOKEN_COMMAND. It never falls back to the stored sign-in.
-func tokenCommandSettingsNotes(ctx context.Context, getenv func(string) string, source tokencommand.Source, attested string) []string {
+func tokenCommandSettingsNotes(ctx context.Context, getenv func(string) string, source tokencommand.Source, attested, targetClient string) []string {
 	access, err := tokenCommandGateway(ctx, getenv, source)
 	if err != nil {
 		return []string{"toolgate: the token command failed (" + err.Error() + ")."}
@@ -272,7 +271,7 @@ func tokenCommandSettingsNotes(ctx context.Context, getenv func(string) string, 
 		return []string{"toolgate: " + err.Error()}
 	}
 
-	return syncSettings(ctx, getenv, access.gateway, access.accessToken, attested, dir)
+	return syncSettingsForClient(ctx, getenv, access.gateway, access.accessToken, attested, dir, targetClient)
 }
 
 // writeSessionFile writes the session ID from the hook input to the session
@@ -304,13 +303,14 @@ func writeSessionFile(getenv func(string) string, stdin io.Reader) error {
 	return headers.WriteSessionFile(getenv, pid, input.SessionID)
 }
 
-// syncSettings fetches the merged settings profile and merges it into
-// ~/.claude/settings.json. It returns the notes for the session.
-func syncSettings(ctx context.Context, getenv func(string) string, gateway, accessToken, attested, dir string) []string {
-	profile, err := fetchSettings(ctx, gateway, accessToken, attested)
+// syncSettingsForClient fetches the merged settings profile for targetClient
+// and merges it into that client's settings file. It returns the notes for
+// the session.
+func syncSettingsForClient(ctx context.Context, getenv func(string) string, gateway, accessToken, attested, dir, targetClient string) []string {
+	profile, err := fetchSettingsForClient(ctx, gateway, accessToken, attested, targetClient)
 	if errors.Is(err, errUnauthorized) {
 		if token, refreshErr := refreshedToken(ctx, getenv); refreshErr == nil {
-			profile, err = fetchSettings(ctx, gateway, token, attested)
+			profile, err = fetchSettingsForClient(ctx, gateway, token, attested, targetClient)
 		}
 	}
 
@@ -323,10 +323,19 @@ func syncSettings(ctx context.Context, getenv func(string) string, gateway, acce
 		return []string{"toolgate: " + err.Error()}
 	}
 
-	result, err := settingssync.Sync(
-		filepath.Join(home, ".claude", "settings.json"),
-		filepath.Join(dir, settingssync.OwnedFileName),
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	ownedFile := settingssync.OwnedFileName
+
+	if targetClient == v1alpha1.SettingsClientAntigravity {
+		settingsPath = filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+		ownedFile = settingssync.AntigravityOwnedFileName
+	}
+
+	result, err := settingssync.SyncWithNestedKeys(
+		settingsPath,
+		filepath.Join(dir, ownedFile),
 		profile,
+		settings.NestedKeysForClient(targetClient),
 	)
 	if err != nil {
 		return []string{"toolgate: the settings profile could not be applied: " + err.Error()}
@@ -341,7 +350,19 @@ func syncSettings(ctx context.Context, getenv func(string) string, gateway, acce
 }
 
 func fetchSettings(ctx context.Context, gateway, accessToken, attested string) (map[string]json.RawMessage, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(gateway, "/")+settings.Path, nil)
+	return fetchSettingsForClient(ctx, gateway, accessToken, attested, v1alpha1.SettingsClientClaudeCode)
+}
+
+func fetchSettingsForClient(ctx context.Context, gateway, accessToken, attested, targetClient string) (map[string]json.RawMessage, error) {
+	endpoint := strings.TrimSuffix(gateway, "/") + settings.Path
+
+	if targetClient == v1alpha1.SettingsClientAntigravity {
+		query := url.Values{}
+		query.Set(settings.ClientQueryParam, targetClient)
+		endpoint += "?" + query.Encode()
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
