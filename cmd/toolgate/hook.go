@@ -102,7 +102,7 @@ func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, st
 		if clientName == "antigravity" && args[0] == "stop" {
 			// Antigravity parses Stop hook stdout strictly as protojson and
 			// expects {} so the hook never blocks or continues a turn.
-			sendAntigravityUsage(ctx, getenv, stdin, time.Now())
+			sendAntigravityStop(ctx, getenv, stdin, time.Now())
 
 			_, _ = fmt.Fprintln(stdout, "{}")
 

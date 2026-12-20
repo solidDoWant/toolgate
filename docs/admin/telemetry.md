@@ -176,11 +176,14 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 ## Session titles
 
-Claude Code names each session only with a UUID. It also gives each session a title, for example "Fix the login redirect", and it keeps the title in the transcript of the session on the user's computer. A user can change the title with `/rename`.
+Claude Code and Google Antigravity name each session only with a UUID. Both clients can also store a human-readable title, for example "Fix the login redirect". In Claude Code, a user changes the title with `/rename`. In Antigravity, a user changes the title with `/title` or `F2`.
 
-The toolgate plugin reads that title after each response and when a session ends. If the title changed, or if it was last sent more than 1 hour ago, the plugin sends it to the gateway as the gauge `toolgate.session.title`, with the labels `session.id` and `session.title`. The plugin sends titles only in sessions where the `telemetry` profile above turned on telemetry.
+- For Claude Code, the plugin reads the title from the session transcript after each response and when a session ends. It sends titles only in sessions where the `telemetry` profile above turned on telemetry.
+- For Antigravity, `toolgate hook stop --client antigravity` reads the title from the local SQLite database `~/.gemini/antigravity-cli/conversation_summaries.db` (column `conversation_summaries.title`). In non-interactive `-p` mode, Antigravity leaves that column empty. If the database is missing, unreadable, or changed, the hook prints `{}` and exits 0.
 
-Claude Code writes the title from the user's prompts, so the gateway treats it as content:
+When the title changed, or when it was last sent more than 1 hour ago, the plugin sends it to the gateway as the gauge `toolgate.session.title`, with the labels `session.id` and `session.title`.
+
+Both clients can write titles from the user's prompts, so the gateway treats a title as content:
 
 - When `telemetry.allowContent` is `false` (the default), the gateway removes the title metric. Nothing reaches your backend.
 - When `telemetry.allowContent` is `true`, the gateway sets the verified `user.id`, `user.email` and `workspace.id` on the title metric and forwards it like the other metrics.
