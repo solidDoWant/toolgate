@@ -147,8 +147,9 @@ clean: ## Remove build artifacts.
 ##@ Helm
 
 .PHONY: plugin-check
-plugin-check: ## Check the Claude Code plugin and marketplace: claude plugin validate --strict, then install into a throwaway config and check the MCP server, hook, gateway URL option and skill. Needs the claude CLI.
+plugin-check: ## Check the Claude Code and Antigravity plugins: validate both manifests, then install each into a throwaway config and check its MCP server, hooks and skill. Needs the claude and agy CLIs.
 	./scripts/plugin-check.sh
+	./scripts/antigravity-plugin-check.sh
 
 .PHONY: chart-lint
 chart-lint: ## Lint the Helm chart without a cluster: helm lint, the rendered-manifest tests in test/chart, and a check that docs/admin/chart-values.md is current.
