@@ -21,8 +21,9 @@ const usage = `Usage: toolgate <command>
 Commands:
   login     Sign in (login [--gateway URL])
   configure Save client settings in config.json (configure [--gateway URL] [--token-command CMD] [--attestation-token-file PATH] [--attestation-token-request DIR] [--attestation-key-file PATH] [--no-attestation])
-  headers   Print the request headers for Claude Code's headersHelper
+  headers       Print the request headers for Claude Code's headersHelper
   otel-headers  Print the request headers for Claude Code's otelHeadersHelper
+  otlp-proxy    Run a local loopback OTLP auth proxy for /v1/traces and /v1/logs
   mcp       Bridge a local stdio MCP client to the gateway (mcp [--gateway URL] [--workspace ID] [--session ID])
   hook      Run a client hook (hook session-start [--client claude|antigravity], stop or session-end)
   logout    Remove the stored sign-in token
@@ -96,6 +97,8 @@ func runWithContext(ctx context.Context, getenv func(string) string, args []stri
 		return printHeaders(getenv, args[1:], stdout, stderr)
 	case "otel-headers":
 		return printOtelHeaders(getenv, args[1:], stdout, stderr)
+	case "otlp-proxy":
+		return runOTLPProxy(ctx, getenv, args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(ctx, getenv, args[1:], stderr)
 	case "hook":

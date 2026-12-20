@@ -26,3 +26,12 @@ The list of removed attributes in the ingest comes from `content-on/` compared w
 All are in the removed list. `response` is on `claude_code.assistant_response` in both recordings and is in the list as well.
 
 To record again, repeat these steps with the new Claude Code version, replace the files, and check the list again.
+
+## Antigravity fixtures
+
+`test/fixtures/otlp/antigravity/` holds two OTLP/HTTP JSON payloads (`001-traces.json` and `002-logs.json`). They model the attributes emitted by `agy` 1.6.1 when `ANTIGRAVITY_OTEL_ENABLED=true` is set, together with OpenTelemetry GenAI content attributes and events.
+
+- `001-traces.json` contains a `gen_ai.chat` span with model names, token counts, latency, spoofed identity keys, GenAI content attributes and GenAI content span events.
+- `002-logs.json` contains an `antigravity.gen_ai.usage` log record, an `antigravity.step.completed` log record and GenAI content log events (`gen_ai.client.inference.operation.details` and `gen_ai.user.message`).
+
+The ingest tests replay these files with `telemetry.allowContent` set to both `false` and `true`. They make sure that content is removed by default, that identity keys are always replaced with the verified identity, and that model names, token counts and latencies remain.

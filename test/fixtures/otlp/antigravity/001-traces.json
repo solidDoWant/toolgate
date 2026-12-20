@@ -1,0 +1,88 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "antigravity"}},
+          {"key": "service.version", "value": {"stringValue": "1.6.1"}},
+          {"key": "antigravity.ide.name", "value": {"stringValue": "antigravity"}},
+          {"key": "antigravity.surface", "value": {"stringValue": "cli"}},
+          {"key": "user.id", "value": {"stringValue": "spoofed-resource-user"}}
+        ],
+        "droppedAttributesCount": 0
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "antigravity.gen_ai",
+            "version": "1.6.1"
+          },
+          "spans": [
+            {
+              "traceId": "0102030405060708090a0b0c0d0e0f10",
+              "spanId": "1112131415161718",
+              "name": "gen_ai.chat",
+              "kind": 1,
+              "startTimeUnixNano": "1797600000000000000",
+              "endTimeUnixNano": "1797600002000000000",
+              "attributes": [
+                {"key": "user.id", "value": {"stringValue": "spoofed-user"}},
+                {"key": "enduser.id", "value": {"stringValue": "spoofed-enduser"}},
+                {"key": "workspace.id", "value": {"stringValue": "spoofed-workspace"}},
+                {"key": "User-Email", "value": {"stringValue": "spoofed@example.com"}},
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+                {"key": "gen_ai.provider.name", "value": {"stringValue": "google"}},
+                {"key": "gen_ai.request.model", "value": {"stringValue": "gemini-4-carbon"}},
+                {"key": "gen_ai.response.model", "value": {"stringValue": "gemini-4-carbon"}},
+                {"key": "gen_ai.conversation.id", "value": {"stringValue": "00000000-0000-0000-0000-000000000001"}},
+                {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "11768"}},
+                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "42"}},
+                {"key": "gen_ai.server.time_to_first_token_ms", "value": {"intValue": "1752"}},
+                {"key": "gen_ai.prompt", "value": {"stringValue": "secret user prompt"}},
+                {"key": "gen_ai.completion", "value": {"stringValue": "secret model completion"}},
+                {"key": "gen_ai.input.messages", "value": {"stringValue": "[{\"role\":\"user\",\"content\":\"secret input\"}]"}},
+                {"key": "gen_ai.output.messages", "value": {"stringValue": "[{\"role\":\"assistant\",\"content\":\"secret output\"}]"}},
+                {"key": "gen_ai.system_instructions", "value": {"stringValue": "secret system instruction"}},
+                {"key": "gen_ai.tool.definitions", "value": {"stringValue": "[{\"name\":\"echo\"}]"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"cmd\":\"echo fixture\"}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "fixture"}}
+              ],
+              "events": [
+                {
+                  "name": "gen_ai.content.prompt",
+                  "timeUnixNano": "1797600000100000000",
+                  "attributes": [
+                    {"key": "gen_ai.prompt", "value": {"stringValue": "event prompt"}}
+                  ]
+                },
+                {
+                  "name": "gen_ai.content.completion",
+                  "timeUnixNano": "1797600001900000000",
+                  "attributes": [
+                    {"key": "gen_ai.completion", "value": {"stringValue": "event completion"}}
+                  ]
+                },
+                {
+                  "name": "gen_ai.user.message",
+                  "timeUnixNano": "1797600000200000000",
+                  "attributes": [
+                    {"key": "content", "value": {"stringValue": "event user message"}}
+                  ]
+                },
+                {
+                  "name": "gen_ai.client.request",
+                  "timeUnixNano": "1797600000300000000",
+                  "attributes": [
+                    {"key": "attempt", "value": {"intValue": "1"}},
+                    {"key": "gen_ai.input.messages", "value": {"stringValue": "nested secret"}}
+                  ]
+                }
+              ],
+              "status": {"code": 0}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
