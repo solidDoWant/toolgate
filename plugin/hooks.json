@@ -5,6 +5,12 @@
         "type": "command",
         "command": "toolgate hook session-start --client antigravity"
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "toolgate hook stop --client antigravity"
+      }
     ]
   }
 }
