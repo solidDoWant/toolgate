@@ -23,7 +23,8 @@ Commands:
   configure Save client settings in config.json (configure [--gateway URL] [--token-command CMD] [--attestation-token-file PATH] [--attestation-token-request DIR] [--attestation-key-file PATH] [--no-attestation])
   headers   Print the request headers for Claude Code's headersHelper
   otel-headers  Print the request headers for Claude Code's otelHeadersHelper
-  hook      Run a Claude Code hook (hook session-start, stop or session-end)
+  mcp       Bridge a local stdio MCP client to the gateway (mcp [--gateway URL] [--workspace ID] [--session ID])
+  hook      Run a client hook (hook session-start [--client claude|antigravity], stop or session-end)
   logout    Remove the stored sign-in token
   secret    Manage your secrets (secret set NAME | list | delete NAME)
   sessions  List your open sessions and their enabled servers
@@ -95,6 +96,8 @@ func runWithContext(ctx context.Context, getenv func(string) string, args []stri
 		return printHeaders(getenv, args[1:], stdout, stderr)
 	case "otel-headers":
 		return printOtelHeaders(getenv, args[1:], stdout, stderr)
+	case "mcp":
+		return runMCP(ctx, getenv, args[1:], stderr)
 	case "hook":
 		return hook(getenv, args[1:], stdin, stdout, stderr)
 	case "logout":
