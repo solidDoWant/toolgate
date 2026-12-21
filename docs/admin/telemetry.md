@@ -136,6 +136,38 @@ Claude Code can add prompts, tool inputs and tool results to its data. Users tur
 
 Set `telemetry.allowContent` to `true` only when your backend may hold user prompts and tool content. The gateway then passes the content through. It still removes `user_prompt` and `user_system_prompt`, because their names start with `user_`.
 
+The gateway also removes OpenTelemetry GenAI content attributes and events when `telemetry.allowContent` is `false`. This covers clients such as Google Antigravity that use GenAI semantic conventions. The gateway removes these attributes:
+
+- `gen_ai.prompt` and `gen_ai.completion`
+- `gen_ai.input.messages` and `gen_ai.output.messages`
+- `gen_ai.system_instructions`
+- `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` and `gen_ai.tool.definitions`
+- `gen_ai.choice.message` and `gen_ai.evaluation.explanation`
+
+The gateway also removes the span events and log events `gen_ai.content.prompt`, `gen_ai.content.completion`, `gen_ai.user.message`, `gen_ai.system.message`, `gen_ai.assistant.message`, `gen_ai.tool.message` and `gen_ai.choice`, plus the log event `gen_ai.client.inference.operation.details`. Model names, token counts, latencies and verified identity attributes remain.
+
+## Google Antigravity OTLP proxy
+
+Google Antigravity supports native OpenTelemetry export for traces and logs, but it accepts only static header values. Static headers cannot refresh short-lived access tokens or workspace assertions.
+
+Run the local loopback proxy to forward Antigravity traces and logs to toolgate:
+
+```sh
+toolgate otlp-proxy --listen 127.0.0.1:4318
+```
+
+The proxy reads the gateway URL from your saved sign-in configuration or `TOOLGATE_GATEWAY`. Pass `--gateway URL` to override it.
+
+The proxy accepts connections only on `127.0.0.1` and forwards only `POST /v1/traces` and `POST /v1/logs`. It removes client-supplied `Authorization`, `X-Toolgate-Workspace` and `X-Toolgate-Attestation` headers. It attaches fresh credentials to each request, and it refreshes and retries once when the gateway returns HTTP `401`.
+
+Start Antigravity with these environment variables:
+
+```sh
+export ANTIGRAVITY_OTEL_ENABLED=true
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
 ## Session titles
 
 Claude Code names each session only with a UUID. It also gives each session a title, for example "Fix the login redirect", and it keeps the title in the transcript of the session on the user's computer. A user can change the title with `/rename`.

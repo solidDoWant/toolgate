@@ -28,8 +28,10 @@ var identityPrefixes = []string{"user_", "enduser_", "workspace_"}
 
 // Content that Claude Code adds when OTEL_LOG_USER_PROMPTS,
 // OTEL_LOG_TOOL_DETAILS or OTEL_LOG_TOOL_CONTENT is set, as listed on
-// https://code.claude.com/docs/en/monitoring-usage. It is removed unless the
-// gateway's telemetry.allowContent setting is true.
+// https://code.claude.com/docs/en/monitoring-usage, and OpenTelemetry GenAI
+// semantic convention content attributes and events emitted by clients such
+// as Google Antigravity. It is removed unless the gateway's
+// telemetry.allowContent setting is true.
 var (
 	// contentAttributes are removed from every span, span event and log
 	// record.
@@ -53,6 +55,17 @@ var (
 		"output":                true,
 		"hook_definitions":      true,
 		"hook_matcher":          true,
+		// OpenTelemetry GenAI content attributes.
+		"gen_ai.prompt":                 true,
+		"gen_ai.completion":             true,
+		"gen_ai.input.messages":         true,
+		"gen_ai.output.messages":        true,
+		"gen_ai.system_instructions":    true,
+		"gen_ai.tool.call.arguments":    true,
+		"gen_ai.tool.call.result":       true,
+		"gen_ai.tool.definitions":       true,
+		"gen_ai.choice.message":         true,
+		"gen_ai.evaluation.explanation": true,
 		// The plugin's session title, written from the user's prompts.
 		titlemetric.AttributeTitle: true,
 	}
@@ -67,8 +80,27 @@ var (
 	}
 
 	// contentSpanEvents and contentLogEvents are removed whole.
-	contentSpanEvents = map[string]bool{"tool.output": true}
-	contentLogEvents  = map[string]bool{"claude_code.system_prompt": true}
+	contentSpanEvents = map[string]bool{
+		"tool.output":               true,
+		"gen_ai.content.prompt":     true,
+		"gen_ai.content.completion": true,
+		"gen_ai.user.message":       true,
+		"gen_ai.system.message":     true,
+		"gen_ai.assistant.message":  true,
+		"gen_ai.tool.message":       true,
+		"gen_ai.choice":             true,
+	}
+	contentLogEvents = map[string]bool{
+		"claude_code.system_prompt":                 true,
+		"gen_ai.client.inference.operation.details": true,
+		"gen_ai.content.prompt":                     true,
+		"gen_ai.content.completion":                 true,
+		"gen_ai.user.message":                       true,
+		"gen_ai.system.message":                     true,
+		"gen_ai.assistant.message":                  true,
+		"gen_ai.tool.message":                       true,
+		"gen_ai.choice":                             true,
+	}
 )
 
 const attributeError = "error"

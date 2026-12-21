@@ -1,0 +1,79 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "antigravity"}},
+          {"key": "service.version", "value": {"stringValue": "1.6.1"}},
+          {"key": "antigravity.ide.name", "value": {"stringValue": "antigravity"}},
+          {"key": "antigravity.surface", "value": {"stringValue": "cli"}}
+        ],
+        "droppedAttributesCount": 0
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "antigravity.events",
+            "version": "1.6.1"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1797600002000000000",
+              "observedTimeUnixNano": "1797600002000000000",
+              "eventName": "antigravity.gen_ai.usage",
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "antigravity.gen_ai.usage"}},
+                {"key": "user.id", "value": {"stringValue": "spoofed-user"}},
+                {"key": "workspace.id", "value": {"stringValue": "spoofed-workspace"}},
+                {"key": "gen_ai.conversation.id", "value": {"stringValue": "00000000-0000-0000-0000-000000000001"}},
+                {"key": "gen_ai.provider.name", "value": {"stringValue": "google"}},
+                {"key": "gen_ai.request.model", "value": {"stringValue": "gemini-4-carbon"}},
+                {"key": "gen_ai.response.model", "value": {"stringValue": "gemini-4-carbon"}},
+                {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "11768"}},
+                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "2"}},
+                {"key": "gen_ai.usage.cache_read.input_tokens", "value": {"intValue": "0"}},
+                {"key": "gen_ai.usage.cache_creation.input_tokens", "value": {"intValue": "0"}},
+                {"key": "antigravity.usage.response_output_tokens", "value": {"intValue": "2"}},
+                {"key": "antigravity.usage.thinking_output_tokens", "value": {"intValue": "0"}},
+                {"key": "gen_ai.server.time_to_first_token_ms", "value": {"intValue": "1752"}},
+                {"key": "gen_ai.prompt", "value": {"stringValue": "secret usage prompt"}},
+                {"key": "gen_ai.completion", "value": {"stringValue": "secret usage completion"}},
+                {"key": "gen_ai.system_instructions", "value": {"stringValue": "secret system"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"arg\":\"secret\"}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "secret tool result"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1797600002100000000",
+              "observedTimeUnixNano": "1797600002100000000",
+              "eventName": "gen_ai.client.inference.operation.details",
+              "attributes": [
+                {"key": "gen_ai.input.messages", "value": {"stringValue": "secret messages"}},
+                {"key": "gen_ai.output.messages", "value": {"stringValue": "secret output messages"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1797600002200000000",
+              "observedTimeUnixNano": "1797600002200000000",
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "gen_ai.user.message"}},
+                {"key": "content", "value": {"stringValue": "secret user message"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1797600002300000000",
+              "observedTimeUnixNano": "1797600002300000000",
+              "eventName": "antigravity.step.completed",
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "antigravity.step.completed"}},
+                {"key": "gen_ai.conversation.id", "value": {"stringValue": "00000000-0000-0000-0000-000000000001"}},
+                {"key": "gen_ai.choice.message", "value": {"stringValue": "secret choice"}},
+                {"key": "gen_ai.evaluation.explanation", "value": {"stringValue": "secret explanation"}}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
