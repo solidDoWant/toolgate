@@ -144,6 +144,10 @@ func TestAntigravityStopHookSendsCumulativeUsageAcrossTurns(t *testing.T) {
 		`{"step_index":1,"type":"GENERIC","content":"tool output"}`,
 	)
 
+	attestationFile := filepath.Join(t.TempDir(), "attestation-token")
+	require.NoError(t, os.WriteFile(attestationFile, []byte("test-attestation-token\n"), 0o600))
+	env.set("TOOLGATE_ATTESTATION_TOKEN_FILE", attestationFile)
+
 	cwd := t.TempDir()
 	runAntigravityStopHook(t, env, antigravityStopStdin(antigravityRootConv, antigravityRootConv, transcript, "gemini-4-carbon-low", cwd))
 
@@ -153,6 +157,7 @@ func TestAntigravityStopHookSendsCumulativeUsageAcrossTurns(t *testing.T) {
 	assert.Equal(t, "/v1/metrics", requests[0].URL.Path)
 	assert.Equal(t, "application/x-protobuf", requests[0].Header.Get("Content-Type"))
 	assert.Equal(t, "dev-box", requests[0].Header.Get(auth.WorkspaceHeader))
+	assert.Equal(t, "test-attestation-token", requests[0].Header.Get(auth.AttestationHeader))
 	assert.True(t, strings.HasPrefix(requests[0].Header.Get("Authorization"), "Bearer "))
 
 	assert.Equal(t, map[string]int64{

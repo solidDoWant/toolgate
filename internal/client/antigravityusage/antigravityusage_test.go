@@ -1,6 +1,7 @@
 package antigravityusage
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,4 +160,40 @@ func TestStoreSaveLoadAndPrune(t *testing.T) {
 	require.Error(t, store.Save("../escape", state, now))
 	_, found = store.Load("../escape")
 	assert.False(t, found)
+}
+
+func TestReadBoundedLineSmallLimit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "line exceeds limit within reader buffer",
+			input: "0123456789\nok\n",
+		},
+		{
+			name:  "line exceeds both limit and reader buffer",
+			input: strings.Repeat("x", 80) + "\nok\n",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			reader := bufio.NewReaderSize(strings.NewReader(testCase.input), 32)
+
+			line, tooLong, err := readBoundedLine(reader, 8)
+			require.NoError(t, err)
+			assert.True(t, tooLong)
+			assert.Nil(t, line)
+
+			next, tooLong, err := readBoundedLine(reader, 8)
+			require.NoError(t, err)
+			assert.False(t, tooLong)
+			assert.Equal(t, "ok\n", string(next))
+		})
+	}
 }

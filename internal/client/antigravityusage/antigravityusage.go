@@ -184,12 +184,22 @@ func addToken(totals map[string]map[string]int64, model, tokenType string, count
 func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, bool, error) {
 	fragment, err := reader.ReadSlice('\n')
 	if !errors.Is(err, bufio.ErrBufferFull) {
+		if len(fragment) > limit {
+			return nil, true, err
+		}
+
 		return fragment, false, err
 	}
 
-	buf := make([]byte, len(fragment), min(len(fragment)*2, limit))
-	copy(buf, fragment)
-	tooLong := len(buf) > limit
+	var (
+		buf     []byte
+		tooLong = len(fragment) > limit
+	)
+
+	if !tooLong {
+		buf = make([]byte, len(fragment), min(len(fragment)*2, limit))
+		copy(buf, fragment)
+	}
 
 	for {
 		fragment, err = reader.ReadSlice('\n')
