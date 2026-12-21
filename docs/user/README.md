@@ -20,7 +20,7 @@ On Linux or macOS, run this command. Replace `https://toolgate.example.com` with
 curl -fsSL https://toolgate.example.com/install.sh | sh
 ```
 
-The gateway serves this script. It downloads the `toolgate` command in the same version as the gateway, checks its SHA-256 checksum, installs it in a directory on your `PATH`, installs the plugin when `claude` is present, saves the gateway URL, and offers to run `toolgate login`. You can read the script before you run it: `curl -fsSL https://toolgate.example.com/install.sh | less`. To see its actions without any change, run it with `sh -s -- --dry-run`. To choose the install directory, set `TOOLGATE_INSTALL_DIR`. The script sends nothing except the downloads from GitHub and the `claude` commands.
+The gateway serves this script. It downloads the `toolgate` command in the same version as the gateway, checks its SHA-256 checksum, installs it in a directory on your `PATH`, installs the plugin when `claude` or `agy` is present, saves the gateway URL, and offers to run `toolgate login`. You can read the script before you run it: `curl -fsSL https://toolgate.example.com/install.sh | less`. To see its actions without any change, run it with `sh -s -- --dry-run`. To choose the install directory, set `TOOLGATE_INSTALL_DIR`. The script sends nothing except the downloads from GitHub and the client commands.
 
 When you are signed in to the web UI, the page `/ui/setup` shows these commands with the URL of your gateway filled in, with a Copy button for each. It also has the Windows steps.
 
@@ -66,6 +66,27 @@ Do these steps after you install the plugin and sign in with `toolgate login`.
 7. Ask your admin to find these calls in the audit log of the gateway. Make sure that the audit log shows the same session ID.
 
 If the `toolgate` server shows as failed in step 2, run `toolgate status` in a shell to make sure that you are signed in. Then make sure that the gateway URL in `/plugin configure toolgate@toolgate` is correct.
+
+## Install the plugin for Antigravity
+
+Google Antigravity uses a local stdio bridge (`toolgate mcp`) instead of Claude Code's headers helper. Before you start, install the `toolgate` command and make sure that it is on your `PATH`.
+
+1. Install the plugin from this repository:
+
+```
+agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin
+```
+
+2. Save the gateway URL in your user configuration:
+
+```
+toolgate configure --gateway https://toolgate.example.com
+```
+
+3. Sign in with `toolgate login`.
+4. Run `agy plugin list` to make sure that `toolgate` is installed and enabled.
+
+The plugin adds an MCP server named `gw` that runs `toolgate mcp` with a 660 second timeout. It marks the core meta tools (`toolgate_list_servers`, `toolgate_enable_server`, `toolgate_disable_server`, `toolgate_server_status` and `toolgate_find_tools`) as eager. It also adds a `SessionStart` hook that runs `toolgate hook session-start --client antigravity`. The hook checks your sign-in and attestation status without changing `~/.gemini/config/config.json`.
 
 ## Grants
 

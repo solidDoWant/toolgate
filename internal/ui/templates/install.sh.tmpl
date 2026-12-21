@@ -3,8 +3,9 @@
 # Read it before you run it: curl -fsSL {{.GatewayURL}}/install.sh | less
 #
 # It installs the toolgate command for this gateway's version, installs the
-# Claude Code plugin when claude is present, and saves the gateway URL.
-# It sends nothing except the downloads from GitHub and the claude commands.
+# Claude Code plugin when claude is present, installs the Antigravity plugin
+# when agy is present, and saves the gateway URL.
+# It sends nothing except the downloads from GitHub and the client commands.
 #
 # Options: --dry-run (or TOOLGATE_DRY_RUN=1) prints the actions and changes
 # nothing. TOOLGATE_INSTALL_DIR chooses the install directory.
@@ -15,6 +16,7 @@ VERSION={{shq .Version}}
 RELEASE_URL='https://github.com/solidDoWant/toolgate/releases/download'
 MARKETPLACE='solidDoWant/toolgate'
 PLUGIN='toolgate@toolgate'
+AGY_PLUGIN_URL='https://github.com/solidDoWant/toolgate/tree/master/plugin'
 
 dry_run=${TOOLGATE_DRY_RUN:-0}
 [ "$dry_run" = 1 ] || dry_run=0
@@ -157,6 +159,14 @@ else
 	say "  claude plugin marketplace add $MARKETPLACE"
 	say "  claude plugin install $PLUGIN"
 	say "  then set the Gateway URL to $GATEWAY_URL with: /plugin configure $PLUGIN"
+fi
+
+if command -v agy >/dev/null 2>&1; then
+	say "Installing the Antigravity plugin"
+	run agy plugin install "$AGY_PLUGIN_URL"
+else
+	say "agy was not found. When you install Antigravity, run:"
+	say "  agy plugin install $AGY_PLUGIN_URL"
 fi
 
 run "$target" configure --gateway "$GATEWAY_URL"

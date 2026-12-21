@@ -1,0 +1,10 @@
+{
+  "toolgate": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "toolgate hook session-start --client antigravity"
+      }
+    ]
+  }
+}

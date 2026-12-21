@@ -4,7 +4,7 @@
 
 {{template "card-start" (dict "Title" "One command (Linux and macOS)")}}
 <div class="cmd"><pre>curl -fsSL {{$url}}/install.sh | sh</pre><button type="button" class="copy btn btn-small">Copy</button></div>
-<p>The script downloads toolgate {{$ver}}, checks its SHA-256 checksum, installs the Claude Code plugin when <code>claude</code> is present, and saves the gateway URL. You can read it first: <code>curl -fsSL {{$url}}/install.sh | less</code>. To see what it would do without changing anything, add <code>-s -- --dry-run</code> after <code>sh</code>.</p>
+<p>The script downloads toolgate {{$ver}}, checks its SHA-256 checksum, installs the Claude Code plugin when <code>claude</code> is present, installs the Antigravity plugin when <code>agy</code> is present, and saves the gateway URL. You can read it first: <code>curl -fsSL {{$url}}/install.sh | less</code>. To see what it would do without changing anything, add <code>-s -- --dry-run</code> after <code>sh</code>.</p>
 {{template "card-end"}}
 {{template "card-start" (dict "Title" "Step by step")}}
 <p>Use these commands if you do not want to pipe a script to <code>sh</code>. Replace <code>linux-amd64</code> with <code>linux-arm64</code>, <code>darwin-amd64</code> or <code>darwin-arm64</code> to match your system.</p>
@@ -17,10 +17,12 @@ curl -fsSLO https://github.com/solidDoWant/toolgate/releases/download/{{$ver}}/c
 On macOS, use <code>shasum -a 256 -c -</code>.</li>
 <li>Install it in a directory on your <code>PATH</code>:
 <div class="cmd"><pre>install -m 0755 toolgate-linux-amd64 ~/.local/bin/toolgate</pre><button type="button" class="copy btn btn-small">Copy</button></div></li>
-<li>Add the plugin marketplace and install the plugin:
+<li>Add the plugin marketplace and install the plugin for Claude Code:
 <div class="cmd"><pre>claude plugin marketplace add solidDoWant/toolgate
 claude plugin install toolgate@toolgate</pre><button type="button" class="copy btn btn-small">Copy</button></div></li>
-<li>Set the gateway URL:
+<li>Or install the plugin for Antigravity:
+<div class="cmd"><pre>agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin</pre><button type="button" class="copy btn btn-small">Copy</button></div></li>
+<li>Set the gateway URL (skip the first line if you use only Antigravity):
 <div class="cmd"><pre>echo '{"gateway_url":"{{$url}}"}' | claude plugin configure toolgate@toolgate --values-stdin
 toolgate configure --gateway {{$url}}</pre><button type="button" class="copy btn btn-small">Copy</button></div></li>
 <li>Sign in:
@@ -37,7 +39,7 @@ Select-String toolgate-windows-amd64.exe checksums.txt</pre><button type="button
 {{template "card-end"}}
 {{template "card-start" (dict "Title" "Check that it works")}}
 <div class="cmd"><pre>toolgate status</pre><button type="button" class="copy btn btn-small">Copy</button></div>
-<p>Then start Claude Code and run <code>/mcp</code>. The list must show <code>toolgate</code> with its tools.</p>
+<p>Then start Claude Code and run <code>/mcp</code>. The list must show <code>toolgate</code> with its tools. For Antigravity, run <code>agy plugin list</code> to make sure that <code>toolgate</code> is installed and enabled.</p>
 {{template "card-end"}}
 {{template "card-start" (dict "Title" "Workspace defaults")}}
 <p>A new user sees no servers until they set the workspace defaults. Run this to allow the servers that your admin offers. The command prints a link; open it and approve the change:</p>

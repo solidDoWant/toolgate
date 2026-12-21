@@ -306,7 +306,8 @@ Every event carries principal, workspace, session, attestation, server, tool, tr
 | `toolgate login [--gateway URL] [--token-store auto\|keychain\|file]` | Device-code sign-in, stores the refresh token. It learns the IdP from the gateway's `/.well-known/toolgate-client`. The store used is saved in `config.json` as `tokenStore` and is the only store later runs use (`TOOLGATE_TOKEN_STORE` sets the flag) |
 | `toolgate logout`, `toolgate status` | |
 | `toolgate headers` | `headersHelper` output: `Authorization`, `X-Toolgate-Session` (from the file the SessionStart hook writes), `X-Toolgate-Workspace` |
-| `toolgate hook session-start` | SessionStart hook: check sign-in, fetch the settings profile, merge it, print context |
+| `toolgate mcp` | Local stdio-to-Streamable-HTTP bridge for clients without `headersHelper` (such as Google Antigravity). Attaches fresh auth, workspace and optional attestation headers, retries on HTTP 401, reads MCP `roots/list` for the workspace ID, and forwards client metadata on `initialize`. Omits `X-Toolgate-Session` so the gateway assigns `mcp.<Mcp-Session-Id>` |
+| `toolgate hook session-start [--client claude\|antigravity]` | SessionStart hook: check sign-in, fetch the settings profile, merge it, print context. With `--client antigravity`, emits strict camelCase protojson (`{}` or `injectSteps`) and modifies no client settings file |
 | `toolgate hook stop`, `toolgate hook session-end` | Stop and SessionEnd hooks: when telemetry is on, send the session's title to the OTLP ingest (see "OTLP ingest"). They print nothing and always exit 0 |
 | `toolgate secret set/list/delete` | See "Secrets" |
 | `toolgate servers` | List the catalog as the CLI user sees it |
@@ -326,11 +327,12 @@ Every event carries principal, workspace, session, attestation, server, tool, tr
 
 **Session ID:** from a file the SessionStart hook writes. Claude Code doesn't give the session ID to a `headersHelper`: `CLAUDE_CODE_SESSION_ID` isn't in its environment. It gives it to a SessionStart hook, on standard input (`session_id`) and in `CLAUDE_CODE_SESSION_ID`. Evidence: [`docs/dev/claude-code-integration.md`](docs/dev/claude-code-integration.md). So `toolgate hook session-start` writes the session ID to `$XDG_RUNTIME_DIR/toolgate/<claude pid>` (or a directory under the user cache directory when that variable isn't set) before anything else, and `toolgate headers` reads it by walking its parent processes to the Claude Code process. Claude Code runs the hook and the helper at the same time, so `toolgate headers` waits up to 5 s for the file to appear. The design gives the details.
 
-**The plugin** (directory `plugin/`, installed from this repo as a Claude Code plugin marketplace) contains:
+**The plugin** (directory `plugin/`, installed from this repo as a Claude Code plugin marketplace and as a native Antigravity plugin) contains:
 - `.mcp.json`, with one HTTP server named `toolgate` at `${user_config.gateway_url}/mcp` and `headersHelper: toolgate headers`;
 - a SessionStart hook running `toolgate hook session-start`;
 - Stop and SessionEnd hooks running `toolgate hook stop` and `toolgate hook session-end`;
 - `userConfig` for `gateway_url`;
+- `.antigravity-plugin/plugin.json`, `mcp_config.json` (server key `gw` running `toolgate mcp` with `timeoutSeconds: 660` and the core meta tools marked eager) and `hooks.json` (a `SessionStart` hook running `toolgate hook session-start --client antigravity`);
 - a short skill telling the model how to use the meta tools: list first, enable what the task needs, disable when done.
 
 **Settings sync.** A `SettingsProfile` holds a fragment of Claude Code settings (`permissions`, `env`, `hooks`, and other keys) and a selector (groups, principals, attestation). The hook fetches the merged profile for the identity from `/api/v1/settings` and merges it into `~/.claude/settings.json`:
