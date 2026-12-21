@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -203,14 +204,12 @@ func TestBridgeForwardsClientInfoRootsToolsProgressAndRetries401(t *testing.T) {
 
 	assert.Equal(t, int32(1), provider.refreshCall.Load())
 
-	// Drain any initial list_changed notification emitted during startup sync.
-drain:
-	for {
-		select {
-		case <-toolsChanged:
-		default:
-			break drain
-		}
+	// Wait for the debounced startup list_changed notification from the initial
+	// tool registration before testing dynamic tool updates.
+	select {
+	case <-toolsChanged:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial tools/list_changed notification")
 	}
 
 	// Adding a tool upstream triggers notifications/tools/list_changed and
@@ -240,8 +239,10 @@ drain:
 
 	select {
 	case <-toolsChanged:
-	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for tools/list_changed notification")
+	case <-ctx.Done():
+		t.Fatal("context cancelled waiting for tools/list_changed notification")
 	}
 
 	updatedTools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
@@ -395,13 +396,12 @@ func TestBridgeSyncToolsSkipsUnchangedDefinitions(t *testing.T) {
 	require.Len(t, initialTools.Tools, 1)
 	assert.Equal(t, "Echoes text", initialTools.Tools[0].Description)
 
-drain:
-	for {
-		select {
-		case <-listChangedCh:
-		default:
-			break drain
-		}
+	// Wait for the debounced startup list_changed notification from the
+	// initial tool registration before asserting subsequent syncs are silent.
+	select {
+	case <-listChangedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial tools/list_changed")
 	}
 
 	listChangedCount.Store(0)
@@ -417,7 +417,9 @@ drain:
 	// Round-trip on the downstream session so any queued notification would have arrived.
 	_, err = session.ListTools(ctx, &mcp.ListToolsParams{})
 	require.NoError(t, err)
-	assert.Zero(t, listChangedCount.Load(), "unchanged tool syncs must not emit list_changed")
+	require.Never(t, func() bool {
+		return listChangedCount.Load() != 0
+	}, 100*time.Millisecond, 10*time.Millisecond, "unchanged tool syncs must not emit list_changed")
 
 	upstreamServer.AddTool(&mcp.Tool{
 		Name:        "echo",
@@ -431,8 +433,10 @@ drain:
 
 	select {
 	case <-listChangedCh:
-	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for tools/list_changed after definition update")
+	case <-ctx.Done():
+		t.Fatal("context cancelled waiting for tools/list_changed after definition update")
 	}
 
 	assert.GreaterOrEqual(t, listChangedCount.Load(), int32(1))
