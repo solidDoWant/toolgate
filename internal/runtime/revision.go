@@ -29,6 +29,10 @@ const (
 // and 5xx, and failed connections.
 const codeRejectedByTransport = -32005
 
+// maxUpstreamEventSize caps a single SSE event from an upstream server at
+// the 16 MiB tool result limit plus 1 MiB for JSON-RPC and SSE framing.
+const maxUpstreamEventSize = 17 << 20
+
 // ErrTransientVersionAnswer is the probe failure when the 2025-11-25
 // handshake was refused but `server/discover` lists an older revision: the
 // refusal was transient, and the next probe starts again from 2025-11-25.
@@ -208,7 +212,7 @@ func connectOn(ctx context.Context, endpoint, revision string, options UpstreamO
 	}
 
 	var transport mcp.Transport = &mcp.StreamableClientTransport{
-		Endpoint: endpoint, HTTPClient: httpClient, DisableStandaloneSSE: disableSSE,
+		Endpoint: endpoint, HTTPClient: httpClient, DisableStandaloneSSE: disableSSE, MaxEventSize: maxUpstreamEventSize,
 	}
 
 	// An adopted copy shares its upstream session with the copy that

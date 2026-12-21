@@ -150,6 +150,21 @@ func TestClientCommandsSendAJWTSVID(t *testing.T) {
 			{"sessions"},
 		}
 
+		seen := map[string]bool{}
+		checkRun := func(name string, got []string) {
+			t.Helper()
+			require.NotEmpty(t, got, "%s sends a request", name)
+
+			first := got[0]
+			assert.True(t, strings.HasPrefix(first, "Bearer ey"), "%s bearer: %q", name, first)
+
+			for _, bearer := range got[1:] {
+				assert.Equal(t, first, bearer, "%s reuses its fetched JWT-SVID", name)
+			}
+
+			seen[first] = true
+		}
+
 		for _, command := range gatewayCommands {
 			before := len(bearers())
 			code, _, stderr := runCLI(t, env, "", command...)
@@ -159,7 +174,7 @@ func TestClientCommandsSendAJWTSVID(t *testing.T) {
 				require.Equal(t, 0, code, "%v: %s", command, stderr)
 			}
 
-			require.NotEmpty(t, bearers()[before:], "%v sends a request", command)
+			checkRun(strings.Join(command, " "), bearers()[before:])
 		}
 
 		// `audit tail` reconnects until interrupted, so one stream is opened
@@ -167,7 +182,10 @@ func TestClientCommandsSendAJWTSVID(t *testing.T) {
 		before := len(bearers())
 		tail := tailer{stdout: &strings.Builder{}, stderr: &strings.Builder{}}
 		require.NoError(t, tail.once(t.Context(), env.get))
-		require.Len(t, bearers()[before:], 1)
+
+		tailBearers := bearers()[before:]
+		require.Len(t, tailBearers, 1)
+		checkRun("audit tail", tailBearers)
 
 		for _, command := range [][]string{{"headers"}, {"otel-headers"}} {
 			code, stdout, stderr := runCLI(t, env, "", command...)
@@ -178,25 +196,17 @@ func TestClientCommandsSendAJWTSVID(t *testing.T) {
 			assert.True(t, strings.HasPrefix(values["Authorization"], "Bearer ey"), "%v", command)
 		}
 
+		before = len(bearers())
 		code, _, stderr := runCLI(t, env, `{"session_id":"session-1"}`, "hook", "session-start")
 		require.Equal(t, 0, code, stderr)
+		checkRun("hook session-start", bearers()[before:])
 
-		sent := bearers()
-		require.GreaterOrEqual(t, len(sent), 5, "the four commands and the hook")
-
-		seen := map[string]bool{}
-
-		for _, bearer := range sent {
-			assert.True(t, strings.HasPrefix(bearer, "Bearer ey"), "bearer: %q", bearer)
-			seen[bearer] = true
-		}
-
-		assert.Len(t, seen, len(sent), "every run fetches a fresh JWT-SVID")
+		assert.Len(t, seen, 5, "every run fetches a fresh JWT-SVID")
 
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 
-		assert.Len(t, fake.audiences, len(sent)+2)
+		assert.Len(t, fake.audiences, len(seen)+2)
 
 		for _, audience := range fake.audiences {
 			assert.Equal(t, []string{"toolgate"}, audience)

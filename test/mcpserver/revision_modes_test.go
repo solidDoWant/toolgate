@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,11 +60,47 @@ func TestRevisionModes(t *testing.T) {
 				},
 			})
 
-			listening, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"},
+			listened := make(chan struct{})
+
+			var listenedOnce sync.Once
+
+			transport := &mcp.StreamableClientTransport{
+				Endpoint: server.URL + "/mcp",
+				HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					isListen := false
+
+					if request.Body != nil {
+						body, readErr := io.ReadAll(request.Body)
+						if readErr != nil {
+							return nil, readErr
+						}
+
+						request.Body = io.NopCloser(bytes.NewReader(body))
+						isListen = bytes.Contains(body, []byte(`"subscriptions/listen"`))
+					}
+
+					resp, err := http.DefaultTransport.RoundTrip(request)
+					if isListen && err == nil {
+						listenedOnce.Do(func() { close(listened) })
+					}
+
+					return resp, err
+				})},
+			}
+
+			listening, err := client.Connect(t.Context(), transport,
 				&mcp.ClientSessionOptions{ProtocolVersion: test.probed})
 			require.NoError(t, err)
 
 			t.Cleanup(func() { _ = listening.Close() })
+
+			if test.probed == runtime.RevisionStateless {
+				select {
+				case <-listened:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the session never opened subscriptions/listen")
+				}
+			}
 
 			response := httpDo(t, http.MethodPut, server.URL+"/tools?names=alpha,beta", "")
 			assert.Equal(t, http.StatusNoContent, response.StatusCode, "PUT /tools changes the list")
@@ -73,4 +112,10 @@ func TestRevisionModes(t *testing.T) {
 			}
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }
