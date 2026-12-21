@@ -64,7 +64,7 @@ When `agy` started a stdio MCP server from a plugin, the process working directo
 - Plugin server in `/tmp/agy-spike-test/ws/.agents/plugins/spike-plugin/mcp_config.json`: process working directory was `/tmp/agy-spike-test/ws/.agents/plugins/spike-plugin`.
 - Workspace server in `/tmp/agy-spike-test/ws3/.agents/mcp_config.json`: process working directory was `/tmp/agy-spike-test/ws3`.
 
-For a globally installed plugin under `~/.gemini/config/plugins/toolgate/`, the process working directory is `~/.gemini/config/plugins/toolgate`. Deriving `X-Toolgate-Workspace` from the process working directory alone therefore reports the same `<host>/toolgate` workspace for every project.
+For a globally installed plugin under `~/.gemini/config/plugins/toolgate/`, the process working directory is `~/.gemini/config/plugins/toolgate`. `headers.Workspace` replaces `/` with `-` to match `^[A-Za-z0-9._-]{1,128}$`. Deriving `X-Toolgate-Workspace` from the process working directory alone therefore reports the same `<host>-toolgate` workspace for every project.
 
 Instead, `agy` advertises `"roots": {"listChanged": true}` during handshake and answers `roots/list` with the active workspace paths. When our probe server sent `roots/list` right after `notifications/initialized`, `agy` answered in 1 millisecond:
 
@@ -80,7 +80,7 @@ Instead, `agy` advertises `"roots": {"listChanged": true}` during handshake and 
 {"roots":[{"uri":"file:///tmp/agy-spike-test/ws"},{"uri":"file:///tmp/agy-spike-test/ws2"}]}
 ```
 
-`toolgate mcp` must query `roots/list` after `initialize` and use the path from `roots[0].uri` (with the `file://` prefix removed) to compute `X-Toolgate-Workspace`. If the client does not advertise `roots` or returns an empty list, `toolgate mcp` can fall back to `os.Getwd()`.
+In `internal/gateway/mcp.go`, the gateway binds `X-Toolgate-Workspace` to `Mcp-Session-Id` at `initialize`. If a later request on the same MCP session sends a different workspace header, the gateway returns `404`. Because `roots/list` runs after `notifications/initialized`, `toolgate mcp` must defer upstream `initialize` until `roots/list` completes, or reconnect upstream afterward. Deferring upstream `initialize` avoids a second session, but downstream `initialize` cannot forward the gateway `instructions` field. `toolgate mcp` must parse `roots[0].uri` with `url.Parse` instead of raw `file://` prefix stripping so percent-encoded paths decode properly. If the client does not advertise `roots` or returns an empty list, `toolgate mcp` can fall back to `os.Getwd()`.
 
 ## Protocol negotiation, notifications, and elicitation
 
