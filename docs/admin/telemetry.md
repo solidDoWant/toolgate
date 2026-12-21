@@ -179,7 +179,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 Claude Code and Google Antigravity name each session only with a UUID. Both clients can also store a human-readable title, for example "Fix the login redirect". In Claude Code, a user changes the title with `/rename`. In Antigravity, a user changes the title with `/title` or `F2`.
 
 - For Claude Code, the plugin reads the title from the session transcript after each response and when a session ends. It sends titles only in sessions where the `telemetry` profile above turned on telemetry.
-- For Antigravity, `toolgate hook stop --client antigravity` reads the title from the local SQLite database `~/.gemini/antigravity-cli/conversation_summaries.db` (column `conversation_summaries.title`). In non-interactive `-p` mode, Antigravity leaves that column empty. If the database is missing, unreadable, or changed, the hook prints `{}` and exits 0.
+- For Antigravity, `toolgate hook stop --client antigravity` reads the title from the local SQLite database `~/.gemini/antigravity-cli/conversation_summaries.db` (column `conversation_summaries.title`). When Antigravity uses a non-default data directory, the hook finds the database from `artifactDirectoryPath`. In non-interactive `-p` mode, Antigravity leaves that column empty. If the database is missing, unreadable, or changed, the hook prints `{}` and exits 0.
 
 When the title changed, or when it was last sent more than 1 hour ago, the plugin sends it to the gateway as the gauge `toolgate.session.title`, with the labels `session.id` and `session.title`.
 

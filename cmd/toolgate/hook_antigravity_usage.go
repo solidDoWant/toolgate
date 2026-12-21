@@ -75,22 +75,7 @@ func sendAntigravityUsage(ctx context.Context, getenv func(string) string, input
 		return
 	}
 
-	workingDir := input.Cwd
-	if workingDir == "" {
-		if workingDir, err = os.Getwd(); err != nil {
-			return
-		}
-	}
-
-	workspace, err := headers.Workspace(ctx, getenv, workingDir)
-	if err != nil {
-		return
-	}
-
-	err = withAccess(ctx, getenv, func(access gatewayAccess) error {
-		return postMetrics(ctx, access, workspace, body)
-	})
-	if err != nil {
+	if postAntigravityMetrics(ctx, getenv, input.Cwd, body) != nil {
 		return
 	}
 
@@ -133,24 +118,30 @@ func sendAntigravityTitle(ctx context.Context, getenv func(string) string, input
 		return
 	}
 
-	workingDir := input.Cwd
+	if postAntigravityMetrics(ctx, getenv, input.Cwd, body) != nil {
+		return
+	}
+
+	_ = store.Record(input.ConversationID, title, now)
+}
+
+// postAntigravityMetrics resolves the workspace directory and posts an OTLP
+// metrics payload to /v1/metrics using the caller's credentials.
+func postAntigravityMetrics(ctx context.Context, getenv func(string) string, cwd string, body []byte) error {
+	workingDir := cwd
 	if workingDir == "" {
+		var err error
 		if workingDir, err = os.Getwd(); err != nil {
-			return
+			return err
 		}
 	}
 
 	workspace, err := headers.Workspace(ctx, getenv, workingDir)
 	if err != nil {
-		return
+		return err
 	}
 
-	err = withAccess(ctx, getenv, func(access gatewayAccess) error {
+	return withAccess(ctx, getenv, func(access gatewayAccess) error {
 		return postMetrics(ctx, access, workspace, body)
 	})
-	if err != nil {
-		return
-	}
-
-	_ = store.Record(input.ConversationID, title, now)
 }
