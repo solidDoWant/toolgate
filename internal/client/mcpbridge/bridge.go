@@ -1,7 +1,9 @@
 package mcpbridge
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,7 +71,7 @@ type Bridge struct {
 	downstream *mcp.ServerSession
 
 	toolsMu    sync.Mutex
-	knownTools map[string]struct{}
+	knownTools map[string][]byte
 }
 
 // New constructs a Bridge from options.
@@ -90,7 +92,7 @@ func New(options Options) (*Bridge, error) {
 	bridge := &Bridge{
 		options:    options,
 		logger:     logger,
-		knownTools: make(map[string]struct{}),
+		knownTools: make(map[string][]byte),
 	}
 
 	serverOpts := &mcp.ServerOptions{
@@ -325,27 +327,42 @@ func (b *Bridge) syncTools(ctx context.Context, upstream *mcp.ClientSession) err
 
 		tools = append(tools, result.Tools...)
 
-		if result.NextCursor == "" {
+		cursor = result.NextCursor
+		if cursor == "" {
 			break
 		}
+	}
 
-		cursor = result.NextCursor
+	if cursor != "" {
+		return fmt.Errorf("mcpbridge: tool list exceeded %d pages", maxToolListPages)
+	}
+
+	wanted := make(map[string]*mcp.Tool, len(tools))
+	encodedTools := make(map[string][]byte, len(tools))
+
+	for _, tool := range tools {
+		if tool == nil {
+			continue
+		}
+
+		encoded, err := json.Marshal(tool)
+		if err != nil {
+			return fmt.Errorf("encode tool %s: %w", tool.Name, err)
+		}
+
+		wanted[tool.Name] = tool
+		encodedTools[tool.Name] = encoded
 	}
 
 	b.toolsMu.Lock()
 	defer b.toolsMu.Unlock()
 
-	nextNames := make(map[string]struct{}, len(tools))
-	for _, tool := range tools {
-		nextNames[tool.Name] = struct{}{}
-		b.server.AddTool(tool, b.makeToolHandler(tool.Name))
-	}
-
 	var removed []string
 
 	for name := range b.knownTools {
-		if _, ok := nextNames[name]; !ok {
+		if _, ok := wanted[name]; !ok {
 			removed = append(removed, name)
+			delete(b.knownTools, name)
 		}
 	}
 
@@ -353,7 +370,15 @@ func (b *Bridge) syncTools(ctx context.Context, upstream *mcp.ClientSession) err
 		b.server.RemoveTools(removed...)
 	}
 
-	b.knownTools = nextNames
+	for name, tool := range wanted {
+		encoded := encodedTools[name]
+		if bytes.Equal(b.knownTools[name], encoded) {
+			continue
+		}
+
+		b.server.AddTool(tool, b.makeToolHandler(name))
+		b.knownTools[name] = encoded
+	}
 
 	return nil
 }

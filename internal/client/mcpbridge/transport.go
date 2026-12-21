@@ -71,7 +71,11 @@ func (rt *RoundTripper) RoundTrip(request *http.Request) (*http.Response, error)
 		return nil, fmt.Errorf("mcpbridge: load credentials: %w", err)
 	}
 
-	attempt := cloneWithBody(request, replay)
+	attempt, err := cloneWithBody(request, replay)
+	if err != nil {
+		return nil, fmt.Errorf("mcpbridge: clone request body: %w", err)
+	}
+
 	applyHeaders(attempt.Header, creds)
 
 	response, err := base.RoundTrip(attempt)
@@ -93,7 +97,11 @@ func (rt *RoundTripper) RoundTrip(request *http.Request) (*http.Response, error)
 		return nil, fmt.Errorf("mcpbridge: refresh credentials after 401: %w", err)
 	}
 
-	retry := cloneWithBody(request, replay)
+	retry, err := cloneWithBody(request, replay)
+	if err != nil {
+		return nil, fmt.Errorf("mcpbridge: replay request body after 401: %w", err)
+	}
+
 	applyHeaders(retry.Header, fresh)
 
 	return base.RoundTrip(retry)
@@ -126,17 +134,20 @@ func prepareReplay(request *http.Request) (bodyReplayer, error) {
 	}, nil
 }
 
-func cloneWithBody(request *http.Request, replay bodyReplayer) *http.Request {
+func cloneWithBody(request *http.Request, replay bodyReplayer) (*http.Request, error) {
 	clone := request.Clone(request.Context())
 
 	if replay != nil {
-		if body, err := replay(); err == nil {
-			clone.Body = body
-			clone.GetBody = replay
+		body, err := replay()
+		if err != nil {
+			return nil, err
 		}
+
+		clone.Body = body
+		clone.GetBody = replay
 	}
 
-	return clone
+	return clone, nil
 }
 
 func applyHeaders(header http.Header, creds Credentials) {

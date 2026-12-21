@@ -268,3 +268,81 @@ func TestRoundTripperRejectsOversizedBody(t *testing.T) {
 	require.ErrorContains(t, err, "exceeds")
 	assert.Nil(t, response)
 }
+
+func TestRoundTripperReturnsReplayError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		failOnCall      int32
+		wantErrContains string
+		wantAttempts    int32
+		wantRefreshes   int32
+	}{
+		{
+			name:            "initial attempt replay fails",
+			failOnCall:      1,
+			wantErrContains: "initial replay failed",
+			wantAttempts:    0,
+			wantRefreshes:   0,
+		},
+		{
+			name:            "401 retry replay fails",
+			failOnCall:      2,
+			wantErrContains: "retry replay failed",
+			wantAttempts:    1,
+			wantRefreshes:   1,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				attempts    atomic.Int32
+				replayCalls atomic.Int32
+			)
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				attempts.Add(1)
+				writer.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer server.Close()
+
+			provider := &stubProvider{
+				credsFunc: func(_ context.Context) (Credentials, error) {
+					return Credentials{AccessToken: "old-tok"}, nil
+				},
+				refreshFunc: func(_ context.Context) (Credentials, error) {
+					return Credentials{AccessToken: "new-tok"}, nil
+				},
+			}
+
+			rt := &RoundTripper{Provider: provider}
+			payload := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, io.NopCloser(strings.NewReader(payload)))
+			require.NoError(t, err)
+
+			request.GetBody = func() (io.ReadCloser, error) {
+				call := replayCalls.Add(1)
+				if call == testCase.failOnCall {
+					if testCase.failOnCall == 1 {
+						return nil, errors.New("initial replay failed")
+					}
+
+					return nil, errors.New("retry replay failed")
+				}
+
+				return io.NopCloser(strings.NewReader(payload)), nil
+			}
+
+			response, err := rt.RoundTrip(request)
+			require.ErrorContains(t, err, testCase.wantErrContains)
+			assert.Nil(t, response)
+			assert.Equal(t, testCase.wantAttempts, attempts.Load())
+			assert.Equal(t, testCase.wantRefreshes, provider.refreshCall.Load())
+		})
+	}
+}

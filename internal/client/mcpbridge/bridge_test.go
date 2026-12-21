@@ -321,3 +321,224 @@ func TestBridgeSkipsRootsWhenWorkspaceExplicit(t *testing.T) {
 	cancel()
 	assert.NoError(t, <-done)
 }
+
+func TestBridgeSyncToolsSkipsUnchangedDefinitions(t *testing.T) {
+	t.Parallel()
+
+	var (
+		listChangedCount atomic.Int32
+		listChangedCh    = make(chan struct{}, 1)
+	)
+
+	upstreamServer := mcp.NewServer(&mcp.Implementation{Name: "gateway", Version: "1.0.0"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Tools: &mcp.ToolCapabilities{ListChanged: true},
+		},
+	})
+	upstreamServer.AddTool(&mcp.Tool{
+		Name:        "echo",
+		Description: "Echoes text",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+
+	httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+		return upstreamServer
+	}, nil))
+	defer httpServer.Close()
+
+	provider := &stubProvider{
+		credsFunc: func(_ context.Context) (Credentials, error) {
+			return Credentials{AccessToken: "tok", Workspace: "pinned-ws"}, nil
+		},
+		refreshFunc: func(_ context.Context) (Credentials, error) {
+			return Credentials{AccessToken: "tok", Workspace: "pinned-ws"}, nil
+		},
+	}
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+
+	bridge, err := New(Options{
+		Endpoint:          httpServer.URL,
+		Provider:          provider,
+		ExplicitWorkspace: true,
+		ClientTransport:   serverTransport,
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- bridge.Run(ctx)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "antigravity-client", Version: "v1.0.0"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(_ context.Context, _ *mcp.ToolListChangedRequest) {
+			listChangedCount.Add(1)
+
+			select {
+			case listChangedCh <- struct{}{}:
+			default:
+			}
+		},
+	})
+
+	session, err := client.Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+
+	initialTools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	require.Len(t, initialTools.Tools, 1)
+	assert.Equal(t, "Echoes text", initialTools.Tools[0].Description)
+
+drain:
+	for {
+		select {
+		case <-listChangedCh:
+		default:
+			break drain
+		}
+	}
+
+	listChangedCount.Store(0)
+
+	bridge.upstreamMu.Lock()
+	upstream := bridge.upstream
+	bridge.upstreamMu.Unlock()
+	require.NotNil(t, upstream)
+
+	require.NoError(t, bridge.syncTools(ctx, upstream))
+	require.NoError(t, bridge.syncTools(ctx, upstream))
+
+	// Round-trip on the downstream session so any queued notification would have arrived.
+	_, err = session.ListTools(ctx, &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	assert.Zero(t, listChangedCount.Load(), "unchanged tool syncs must not emit list_changed")
+
+	upstreamServer.AddTool(&mcp.Tool{
+		Name:        "echo",
+		Description: "Echoes text v2",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+
+	require.NoError(t, bridge.syncTools(ctx, upstream))
+
+	select {
+	case <-listChangedCh:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for tools/list_changed after definition update")
+	}
+
+	assert.GreaterOrEqual(t, listChangedCount.Load(), int32(1))
+
+	updatedTools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	require.Len(t, updatedTools.Tools, 1)
+	assert.Equal(t, "Echoes text v2", updatedTools.Tools[0].Description)
+
+	require.NoError(t, session.Close())
+	cancel()
+	assert.NoError(t, <-done)
+}
+
+func TestBridgeSyncToolsReturnsErrorOnPageLimit(t *testing.T) {
+	t.Parallel()
+
+	var infinitePages atomic.Bool
+
+	upstreamServer := mcp.NewServer(&mcp.Implementation{Name: "gateway", Version: "1.0.0"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Tools: &mcp.ToolCapabilities{ListChanged: true},
+		},
+	})
+	upstreamServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" && infinitePages.Load() {
+				return &mcp.ListToolsResult{
+					Tools: []*mcp.Tool{{
+						Name:        "page_tool",
+						InputSchema: map[string]any{"type": "object"},
+					}},
+					NextCursor: "next",
+				}, nil
+			}
+
+			return next(ctx, method, req)
+		}
+	})
+	upstreamServer.AddTool(&mcp.Tool{
+		Name:        "echo",
+		Description: "Echoes text",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+
+	httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+		return upstreamServer
+	}, nil))
+	defer httpServer.Close()
+
+	provider := &stubProvider{
+		credsFunc: func(_ context.Context) (Credentials, error) {
+			return Credentials{AccessToken: "tok", Workspace: "pinned-ws"}, nil
+		},
+		refreshFunc: func(_ context.Context) (Credentials, error) {
+			return Credentials{AccessToken: "tok", Workspace: "pinned-ws"}, nil
+		},
+	}
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+
+	bridge, err := New(Options{
+		Endpoint:          httpServer.URL,
+		Provider:          provider,
+		ExplicitWorkspace: true,
+		ClientTransport:   serverTransport,
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- bridge.Run(ctx)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "antigravity-client", Version: "v1.0.0"}, nil)
+
+	session, err := client.Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+
+	initialTools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	require.Len(t, initialTools.Tools, 1)
+	assert.Equal(t, "echo", initialTools.Tools[0].Name)
+
+	bridge.upstreamMu.Lock()
+	upstream := bridge.upstream
+	bridge.upstreamMu.Unlock()
+	require.NotNil(t, upstream)
+
+	infinitePages.Store(true)
+
+	err = bridge.syncTools(ctx, upstream)
+	require.ErrorContains(t, err, "exceeded 100 pages")
+
+	afterTools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	require.Len(t, afterTools.Tools, 1)
+	assert.Equal(t, "echo", afterTools.Tools[0].Name)
+
+	require.NoError(t, session.Close())
+	cancel()
+	assert.NoError(t, <-done)
+}
