@@ -308,7 +308,7 @@ Every event carries principal, workspace, session, attestation, server, tool, tr
 | `toolgate headers` | `headersHelper` output: `Authorization`, `X-Toolgate-Session` (from the file the SessionStart hook writes), `X-Toolgate-Workspace` |
 | `toolgate mcp` | Local stdio-to-Streamable-HTTP bridge for clients without `headersHelper` (such as Google Antigravity). Attaches fresh auth, workspace and optional attestation headers, retries on HTTP 401, reads MCP `roots/list` for the workspace ID, and forwards client metadata on `initialize`. Omits `X-Toolgate-Session` so the gateway assigns `mcp.<Mcp-Session-Id>` |
 | `toolgate hook session-start [--client claude\|antigravity]` | SessionStart hook: check sign-in, fetch the settings profile, merge it, print context. With `--client antigravity`, emits strict camelCase protojson (`{}` or `injectSteps`) and modifies no client settings file |
-| `toolgate hook stop`, `toolgate hook session-end` | Stop and SessionEnd hooks: when telemetry is on, send the session's title to the OTLP ingest (see "OTLP ingest"). They print nothing and always exit 0 |
+| `toolgate hook stop [--client claude\|antigravity]`, `toolgate hook session-end [--client claude\|antigravity]` | Stop and SessionEnd hooks. For Claude Code, send the session's title to the OTLP ingest when telemetry is on (print nothing, exit 0). For Antigravity `stop`, read new `PLANNER_RESPONSE` token counts past the saved watermark and post cumulative `antigravity.token.usage` OTLP metrics to `/v1/metrics` (print `{}` and exit 0) |
 | `toolgate secret set/list/delete` | See "Secrets" |
 | `toolgate servers` | List the catalog as the CLI user sees it |
 | `TOOLGATE_TOKEN_COMMAND` (variable) | Every command that needs a user token runs it instead of reading the stored sign-in (see "Identity and attestation") |
@@ -332,7 +332,7 @@ Every event carries principal, workspace, session, attestation, server, tool, tr
 - a SessionStart hook running `toolgate hook session-start`;
 - Stop and SessionEnd hooks running `toolgate hook stop` and `toolgate hook session-end`;
 - `userConfig` for `gateway_url`;
-- `.antigravity-plugin/plugin.json`, `mcp_config.json` (server key `gw` running `toolgate mcp` with `timeoutSeconds: 660` and the core meta tools marked eager) and `hooks.json` (a `SessionStart` hook running `toolgate hook session-start --client antigravity`);
+- `.antigravity-plugin/plugin.json`, `mcp_config.json` (server key `gw` running `toolgate mcp` with `timeoutSeconds: 660` and the core meta tools marked eager) and `hooks.json` (`SessionStart` running `toolgate hook session-start --client antigravity` and `Stop` running `toolgate hook stop --client antigravity`);
 - a short skill telling the model how to use the meta tools: list first, enable what the task needs, disable when done.
 
 **Settings sync.** A `SettingsProfile` holds a target `spec.client` (`claude-code` default, or `antigravity`), a client settings fragment, and a selector (groups, principals, attestation). The two client schemas stay separate. `GET /api/v1/settings` returns only matching `claude-code` profiles, and `GET /api/v1/settings?client=antigravity` returns only matching `antigravity` profiles. An unsupported `client` value is rejected by CRD CEL validation, skipped with a warning when read from Kubernetes, and answered with `400 Bad Request` on the HTTP API.

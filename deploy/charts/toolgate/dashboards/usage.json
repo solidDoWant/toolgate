@@ -1,7 +1,7 @@
 {
   "uid": "toolgate-usage",
-  "title": "toolgate / Claude Code usage",
-  "description": "Tokens and estimated cost of Claude Code, from the OpenTelemetry metrics that clients send through the gateway. Needs otlpIngest and a metrics backend. Queries use the dotted names that VictoriaMetrics stores for OTLP. They use increase_pure, because each Claude Code session starts new counter series, and increase doesn't count the first value of a new series.",
+  "title": "toolgate / Usage",
+  "description": "Tokens for Claude Code and Google Antigravity, and estimated cost for Claude Code only (Antigravity reports token counts without dollar cost), from the OpenTelemetry metrics that clients send through the gateway. Needs otlpIngest and a metrics backend. Queries use the dotted names that VictoriaMetrics stores for OTLP. They use increase_pure, because each session starts new counter series, and increase doesn't count the first value of a new series.",
   "tags": [
     "toolgate"
   ],
@@ -31,6 +31,38 @@
         "refresh": 1
       },
       {
+        "name": "client",
+        "label": "Client",
+        "type": "custom",
+        "query": "claude_code,antigravity",
+        "includeAll": true,
+        "multi": true,
+        "allValue": "claude_code|antigravity",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "claude_code",
+            "value": "claude_code"
+          },
+          {
+            "selected": false,
+            "text": "antigravity",
+            "value": "antigravity"
+          }
+        ],
+        "hide": 0
+      },
+      {
         "name": "user",
         "label": "User",
         "type": "query",
@@ -39,10 +71,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({__name__=\"claude_code.token.usage\"}, \"user.email\")",
+          "query": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"user.email\")",
           "refId": "v"
         },
-        "definition": "label_values({__name__=\"claude_code.token.usage\"}, \"user.email\")",
+        "definition": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"user.email\")",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -63,10 +95,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({__name__=\"claude_code.token.usage\"}, \"workspace.id\")",
+          "query": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"workspace.id\")",
           "refId": "v"
         },
-        "definition": "label_values({__name__=\"claude_code.token.usage\"}, \"workspace.id\")",
+        "definition": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"workspace.id\")",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -87,10 +119,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values({__name__=\"claude_code.token.usage\"}, \"model\")",
+          "query": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"model\")",
           "refId": "v"
         },
-        "definition": "label_values({__name__=\"claude_code.token.usage\"}, \"model\")",
+        "definition": "label_values({__name__=~\"($client)\\.token\\.usage\"}, \"model\")",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -122,7 +154,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Tokens over time, by type",
-      "description": "Claude Code's own token counts, as the gateway received them.",
+      "description": "Claude Code and Antigravity token counts, as the gateway received them.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -136,7 +168,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (type) (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__interval]))",
+          "expr": "sum by (type) (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__interval]))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -190,7 +222,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (model) (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__interval]))",
+          "expr": "sum by (model) (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__interval]))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -244,7 +276,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\",type=\"cacheRead\"}[$__range])) / sum(increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\",type=~\"input|cacheRead|cacheCreation\"}[$__range]))",
+          "expr": "sum(increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\",type=\"cacheRead\"}[$__range])) / sum(increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\",type=~\"input|cacheRead|cacheCreation\"}[$__range]))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -278,8 +310,8 @@
     {
       "id": 14,
       "type": "stat",
-      "title": "Estimated cost",
-      "description": "Over the time range of the dashboard. Claude Code's own estimate at API list prices, in US dollars. It is not a bill.",
+      "title": "Estimated cost (Claude Code)",
+      "description": "Over the time range of the dashboard. Claude Code's own estimate at API list prices, in US dollars. It is not a bill. Antigravity reports token counts without estimated dollar cost.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -325,8 +357,8 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Estimated cost per day",
-      "description": "One bar per day. Claude Code's own estimate at API list prices, in US dollars. It is not a bill. On ranges shorter than a day, read the Estimated cost panel instead.",
+      "title": "Estimated cost per day (Claude Code)",
+      "description": "One bar per day. Claude Code's own estimate at API list prices, in US dollars. It is not a bill. Antigravity reports token counts without estimated dollar cost. On ranges shorter than a day, read the Estimated cost panel instead.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -404,7 +436,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(20, sum by (\"user.email\") (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
+          "expr": "topk(20, sum by (\"user.email\") (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -452,8 +484,8 @@
     {
       "id": 8,
       "type": "table",
-      "title": "Top users by estimated cost",
-      "description": "Claude Code's own estimate at API list prices, not a bill.",
+      "title": "Top users by estimated cost (Claude Code)",
+      "description": "Claude Code's own estimate at API list prices, not a bill. Antigravity reports token counts without estimated dollar cost.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -530,7 +562,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(20, sum by (\"workspace.id\") (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
+          "expr": "topk(20, sum by (\"workspace.id\") (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -578,8 +610,8 @@
     {
       "id": 10,
       "type": "table",
-      "title": "Top workspaces by estimated cost",
-      "description": "Claude Code's own estimate at API list prices, not a bill.",
+      "title": "Top workspaces by estimated cost (Claude Code)",
+      "description": "Claude Code's own estimate at API list prices, not a bill. Antigravity reports token counts without estimated dollar cost.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -669,7 +701,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(50, (sum by (\"session.id\", \"user.id\", \"user.email\") (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])) * on (\"session.id\", \"user.id\") group_left (\"session.title\") (max by (\"session.id\", \"user.id\", \"session.title\") (topk by (\"session.id\", \"user.id\") (1, tlast_over_time({__name__=\"toolgate.session.title\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\"}[$__range]))) * 0 + 1)) or on (\"session.id\", \"user.id\") sum by (\"session.id\", \"user.id\", \"user.email\") (increase_pure({__name__=\"claude_code.token.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
+          "expr": "topk(50, (sum by (\"session.id\", \"user.id\", \"user.email\") (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])) * on (\"session.id\", \"user.id\") group_left (\"session.title\") (max by (\"session.id\", \"user.id\", \"session.title\") (topk by (\"session.id\", \"user.id\") (1, tlast_over_time({__name__=\"toolgate.session.title\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\"}[$__range]))) * 0 + 1)) or on (\"session.id\", \"user.id\") sum by (\"session.id\", \"user.id\", \"user.email\") (increase_pure({__name__=~\"($client)\\.token\\.usage\",\"user.email\"=~\"$user\",\"workspace.id\"=~\"$workspace\",model=~\"$model\"}[$__range])))",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -727,8 +759,8 @@
     {
       "id": 13,
       "type": "table",
-      "title": "Sessions by estimated cost",
-      "description": "Cost per session over the time range, with the session's title and user. Titles need the gateway setting telemetry.allowContent. Empty when the metrics keep no session.id (telemetry.dropSessionIdFromMetrics): then use the logs.",
+      "title": "Sessions by estimated cost (Claude Code)",
+      "description": "Cost per session over the time range, with the session's title and user. Claude Code only; Antigravity reports token counts without estimated dollar cost. Titles need the gateway setting telemetry.allowContent. Empty when the metrics keep no session.id (telemetry.dropSessionIdFromMetrics): then use the logs.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

@@ -107,7 +107,7 @@ func sendSessionTitle(ctx context.Context, getenv func(string) string, stdin io.
 	}
 
 	err = withAccess(ctx, getenv, func(access gatewayAccess) error {
-		return postTitle(ctx, access, workspace, body)
+		return postMetrics(ctx, access, workspace, body)
 	})
 	if err != nil {
 		return
@@ -116,8 +116,8 @@ func sendSessionTitle(ctx context.Context, getenv func(string) string, stdin io.
 	_ = store.Record(input.SessionID, title, now)
 }
 
-// postTitle sends one encoded metrics request to the gateway's /v1/metrics.
-func postTitle(ctx context.Context, access gatewayAccess, workspace string, body []byte) error {
+// postMetrics sends one encoded metrics request to the gateway's /v1/metrics.
+func postMetrics(ctx context.Context, access gatewayAccess, workspace string, body []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, titleSendTimeout)
 	defer cancel()
 

@@ -351,7 +351,7 @@ func TestUsageDashboardHasItsVariablesAndNoGatewayMetrics(t *testing.T) {
 		variables[variable.Name] = variable.Type
 	}
 
-	assert.Equal(t, map[string]string{"datasource": "datasource", "user": "query", "workspace": "query", "model": "query"}, variables)
+	assert.Equal(t, map[string]string{"datasource": "datasource", "client": "custom", "user": "query", "workspace": "query", "model": "query"}, variables)
 
 	for _, panel := range board.Panels {
 		if panel.Type == "row" {
@@ -359,7 +359,10 @@ func TestUsageDashboardHasItsVariablesAndNoGatewayMetrics(t *testing.T) {
 		}
 
 		for _, target := range panel.Targets {
-			assert.Contains(t, target.Expr, "claude_code.", panel.Title)
+			assert.True(t,
+				strings.Contains(target.Expr, `($client)\.token\.usage`) || strings.Contains(target.Expr, "claude_code.cost.usage"),
+				"%s: %s", panel.Title, target.Expr,
+			)
 		}
 	}
 }

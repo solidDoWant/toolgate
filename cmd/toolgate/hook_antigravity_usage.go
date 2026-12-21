@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
+
+	"github.com/solidDoWant/toolgate/internal/client/antigravityusage"
+	"github.com/solidDoWant/toolgate/internal/client/headers"
+	"github.com/solidDoWant/toolgate/internal/telemetry/antigravitymetric"
+)
+
+// antigravityStopInput is the part of Antigravity's Stop hook input the hook
+// reads.
+type antigravityStopInput struct {
+	ConversationID string `json:"conversationId"`
+	TranscriptPath string `json:"transcriptPath"`
+	ModelName      string `json:"modelName"`
+	Cwd            string `json:"cwd"`
+}
+
+// sendAntigravityUsage reads new PLANNER_RESPONSE token counts from the
+// transcript past the saved per-conversation watermark and posts cumulative
+// OTLP metrics to /v1/metrics. Every failure is dropped so the next Stop tries
+// again.
+func sendAntigravityUsage(ctx context.Context, getenv func(string) string, stdin io.Reader, now time.Time) {
+	content, err := io.ReadAll(io.LimitReader(stdin, maxHookInputBytes))
+	if err != nil {
+		return
+	}
+
+	var input antigravityStopInput
+	if json.Unmarshal(content, &input) != nil || !antigravityusage.ValidConversationID(input.ConversationID) || input.TranscriptPath == "" {
+		return
+	}
+
+	runtimeDir, err := headers.RuntimeDir(getenv)
+	if err != nil {
+		return
+	}
+
+	store := antigravityusage.Store{Dir: filepath.Join(runtimeDir, "antigravity-usage")}
+	prev, _ := store.Load(input.ConversationID)
+
+	next, updated := antigravityusage.Scan(input.TranscriptPath, input.ModelName, prev, now)
+	if !updated {
+		return
+	}
+
+	body, err := pmetricotlp.NewExportRequestFromMetrics(
+		antigravitymetric.Metrics(input.ConversationID, next.Totals, next.StartedAt, now),
+	).MarshalProto()
+	if err != nil {
+		return
+	}
+
+	workingDir := input.Cwd
+	if workingDir == "" {
+		if workingDir, err = os.Getwd(); err != nil {
+			return
+		}
+	}
+
+	workspace, err := headers.Workspace(ctx, getenv, workingDir)
+	if err != nil {
+		return
+	}
+
+	err = withAccess(ctx, getenv, func(access gatewayAccess) error {
+		return postMetrics(ctx, access, workspace, body)
+	})
+	if err != nil {
+		return
+	}
+
+	_ = store.Save(input.ConversationID, next, now)
+}

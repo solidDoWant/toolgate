@@ -73,20 +73,58 @@ type antigravitySystemMessage struct {
 
 // hook runs `toolgate hook <event>`.
 func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 1 && (args[0] == "stop" || args[0] == "session-end") {
-		// These hooks print nothing and always exit 0: a Stop hook's output
-		// could stop Claude Code from finishing its turn, and a title must
-		// never change the session.
+	if len(args) >= 1 && (args[0] == "stop" || args[0] == "session-end") {
+		flags := flag.NewFlagSet("hook "+args[0], flag.ContinueOnError)
+		flags.SetOutput(stderr)
+
+		clientFlag := flags.String("client", "claude", "client format: claude or antigravity")
+
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+
+		if flags.NArg() > 0 {
+			_, _ = fmt.Fprintf(stderr, "toolgate hook %s: unexpected argument %q\n", args[0], flags.Arg(0))
+
+			return 2
+		}
+
+		clientName := strings.ToLower(strings.TrimSpace(*clientFlag))
+		if clientName != "claude" && clientName != "antigravity" {
+			_, _ = fmt.Fprintf(stderr, "toolgate hook %s: unsupported client %q (expected claude or antigravity)\n", args[0], *clientFlag)
+
+			return 2
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), titleHookTimeout)
 		defer cancel()
 
+		if clientName == "antigravity" && args[0] == "stop" {
+			// Antigravity parses Stop hook stdout strictly as protojson and
+			// expects {} so the hook never blocks or continues a turn.
+			sendAntigravityUsage(ctx, getenv, stdin, time.Now())
+
+			_, _ = fmt.Fprintln(stdout, "{}")
+
+			return 0
+		}
+
+		if clientName == "antigravity" {
+			_, _ = fmt.Fprintln(stdout, "{}")
+
+			return 0
+		}
+
+		// These hooks print nothing and always exit 0: a Stop hook's output
+		// could stop Claude Code from finishing its turn, and a title must
+		// never change the session.
 		sendSessionTitle(ctx, getenv, stdin, time.Now())
 
 		return 0
 	}
 
 	if len(args) < 1 || args[0] != "session-start" {
-		_, _ = fmt.Fprintln(stderr, "Usage: toolgate hook session-start [--client claude|antigravity]|stop|session-end")
+		_, _ = fmt.Fprintln(stderr, "Usage: toolgate hook session-start|stop|session-end [--client claude|antigravity]")
 
 		return 2
 	}

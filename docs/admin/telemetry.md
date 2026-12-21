@@ -1,8 +1,8 @@
 # Telemetry
 
-For: admins who want the usage data of Claude Code in their own telemetry backend.
+For: admins who want token usage data of Claude Code and Google Antigravity in their own telemetry backend.
 
-Claude Code can send OpenTelemetry data (OTLP): metrics for tokens and cost, log events, and traces. toolgate can receive this data, stamp each record with the user that signed in, and pass it on to your backend. Then you can see tokens and cost for each user, workspace and session.
+Claude Code and Google Antigravity can send OpenTelemetry data (OTLP): metrics for tokens and cost (Claude Code only), log events, and traces. toolgate receives this data, stamps each record with the user that signed in, and passes it on to your backend. Then you can see token usage for each user, workspace and session.
 
 ## Send the data straight to your backends
 
@@ -92,14 +92,20 @@ spec:
 - `toolgate otel-headers` prints the `Authorization` and `X-Toolgate-Workspace` headers. Claude Code runs it again every 4 minutes (`240000` ms; the default is 29 minutes). Each run prints a new token. So your identity provider must issue access tokens that live at least 5 minutes. A shorter token can expire between two runs.
 - Use `cumulative` temporality. The OTLP receiver of Prometheus and VictoriaMetrics needs it.
 
+### Antigravity token usage
+
+Google Antigravity does not need a `SettingsProfile` for token usage metrics. When a user installs the toolgate plugin, the bundled `Stop` hook runs `toolgate hook stop --client antigravity` after each turn. It reads new `PLANNER_RESPONSE` token counts from the transcript file past its saved watermark for that conversation. Then it posts cumulative monotonic OTLP metrics (`antigravity.token.usage`) to `/v1/metrics` with fresh Bearer, workspace, and optional attestation headers.
+
+The hook saves one watermark file per conversation under the runtime directory (`antigravity-usage`). Subagent conversations have their own conversation ID and transcript file, so they are tracked separately and never double-counted. If the transcript is missing, the user is signed out, `otlpIngest` is disabled, or the gateway times out, the hook prints `{}` and exits 0 without blocking the turn.
+
 ## Read usage
 
-VictoriaMetrics stores OTLP metrics with their dotted names. The metrics are `claude_code.token.usage` and `claude_code.cost.usage`. The labels are `user.email`, `workspace.id`, `model` and `type` (`input`, `output`, `cacheRead` or `cacheCreation`). Without `dropSessionIdFromMetrics`, the label `session.id` is also there. The gateway puts these on the data points, so the queries need no join.
+VictoriaMetrics stores OTLP metrics with their dotted names. Claude Code sends `claude_code.token.usage` and `claude_code.cost.usage`. Antigravity sends `antigravity.token.usage` without an estimated dollar cost metric. The labels are `user.email`, `workspace.id`, `model` and `type` (`input`, `output`, `cacheRead`, plus `cacheCreation` for Claude Code). Without `dropSessionIdFromMetrics`, the label `session.id` is also there. The gateway puts these on the data points, so the queries need no join.
 
-Tokens in the last day, by type:
+Tokens in the last day, by client and type:
 
 ```metricsql
-sum by (type) (increase({__name__="claude_code.token.usage"}[1d]))
+sum by (__name__, type) (increase({__name__=~"(claude_code|antigravity)\\.token\\.usage"}[1d]))
 ```
 
 Estimated cost in US dollars in the last day, by user:
@@ -128,7 +134,7 @@ sum by (user_id, user_email, workspace_id, session_id) (increase(claude_code_cos
 
 ### Dashboard
 
-The chart can install the dashboard "toolgate / Claude Code usage". Set `dashboards.usage.enabled` to `true` together with `dashboards.enabled` or `dashboards.grafanaOperator.enabled`. It has variables for user, workspace and model, token and cost charts, top users and workspaces, and a sessions table. Its queries use the VictoriaMetrics names and MetricsQL's `increase_pure`, which counts a new series from zero. Plain `increase` doesn't count the first value of a new series, and a short session often sends all its usage in its first export. With `dropSessionIdFromMetrics`, the sessions table is empty. Read sessions from the logs then. The platform dashboard has an "OTLP ingest" row for the gateway's own ingest metrics.
+The chart can install the dashboard "toolgate / Usage". Set `dashboards.usage.enabled` to `true` together with `dashboards.enabled` or `dashboards.grafanaOperator.enabled`. It has variables for client (`claude_code` and `antigravity`), user, workspace and model, token and cost charts, top users and workspaces, and sessions tables. Cost panels show Claude Code data only, because Antigravity reports token counts without estimated dollar cost. Its queries use the VictoriaMetrics names and MetricsQL's `increase_pure`, which counts a new series from zero. Plain `increase` does not count the first value of a new series, and a short session often sends all its usage in its first export. With `dropSessionIdFromMetrics`, the sessions tables are empty. Read sessions from the logs then. The platform dashboard has an "OTLP ingest" row for the gateway's own ingest metrics.
 
 ## Prompts and tool content
 
