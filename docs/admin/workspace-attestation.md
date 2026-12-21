@@ -99,6 +99,12 @@ toolgate configure \
 
 With the TokenRequest fallback for KubeVirt, use `--attestation-token-request DIR` in place of `--attestation-token-file`. Use `--attestation-key-file PATH` for a registered workspace key. The command loads the key, saves its absolute path and prints its fingerprint. Give only one of the three attestation flags. The command writes `config.json` in the toolgate configuration directory with mode 0600. It changes only the settings that you give. An empty value removes a setting. `--no-attestation` removes the saved attestation source. If a variable is set, the client uses the variable and not the file. The file holds a command line and paths, not a token.
 
+### Google Antigravity plugin
+
+The Google Antigravity (`agy`) plugin does not use a `headersHelper`. Instead, it starts `toolgate mcp` as a local stdio MCP server. On each connection and token refresh, `toolgate mcp` reads `config.json` from the toolgate configuration directory. It uses the saved gateway URL, token command, and attestation source.
+
+If an environment variable such as `TOOLGATE_ATTESTATION_TOKEN_FILE` is set in the environment of `toolgate mcp`, the client uses that variable and not `config.json`. Saving the settings with `toolgate configure` works for both Claude Code and Google Antigravity with the same file.
+
 ## KubeVirt virtual machines
 
 A token from a KubeVirt guest is bound to the `virt-launcher` pod of the virtual machine. KubeVirt copies the labels of the virtual machine template to that pod. So set the keys in `spec.template.metadata` of the `VirtualMachine`, not in its own `metadata`. The gateway does not read virtual machine objects.

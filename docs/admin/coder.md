@@ -75,7 +75,9 @@ data "coder_external_auth" "toolgate" {
 
 Claude Code removes environment variables with credential-like names from the toolgate plugin's helpers. It removes `TOOLGATE_TOKEN_COMMAND` and `CODER_AGENT_TOKEN`, for example. For the list, see [Claude Code plugin helpers](workspace-attestation.md#claude-code-plugin-helpers). Because of this, the template saves the settings in the toolgate configuration file with `toolgate configure`, and the command reads the agent token from a file.
 
-Add these lines to the `startup_script` of the `coder_agent` resource. Put the toolgate CLI on the `PATH` before these lines.
+Google Antigravity (`agy`) uses the same configuration file. Its plugin runs `toolgate mcp`, which reads the gateway URL, token command, and attestation source from `config.json`.
+
+Add these lines to the `startup_script` of the `coder_agent` resource. Put the `toolgate` CLI on the `PATH` before these lines. If you use Google Antigravity, also put the `agy` CLI on the `PATH` and include the `agy plugin install` line.
 
 ```hcl
 startup_script = <<-EOT
@@ -84,10 +86,11 @@ startup_script = <<-EOT
   toolgate configure \
     --gateway https://toolgate.example.com \
     --token-command "coder external-auth access-token toolgate --agent-token-file $HOME/.config/coder/agent-token"
+  agy plugin install https://github.com/solidDoWant/toolgate
 EOT
 ```
 
-The agent token file has mode 0600. The command does not need the `CODER_AGENT_TOKEN` variable. `CODER_AGENT_URL` stays in the environment of the helpers, so the command can use it.
+To pin a release version for Antigravity, install from its tag path instead, for example `https://github.com/solidDoWant/toolgate/tree/0.4.15/plugin`. The agent token file has mode 0600. The command does not need the `CODER_AGENT_TOKEN` variable. `CODER_AGENT_URL` stays in the environment of the helpers and of `toolgate mcp`, so the command can use it.
 
 To attest the workspace as well, add `--attestation-token-file` or `--attestation-token-request` to the `toolgate configure` command. See [workspace attestation](workspace-attestation.md).
 
