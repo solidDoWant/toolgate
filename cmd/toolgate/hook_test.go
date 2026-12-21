@@ -214,3 +214,87 @@ func TestFetchSettingsTreatsAGatewayWithoutTheRouteAsNoProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, profile)
 }
+
+func TestAntigravitySessionStartHook(t *testing.T) {
+	t.Run("signed out emits strict protojson without writing session or settings files", func(t *testing.T) {
+		t.Parallel()
+
+		env := testEnv{}
+		isolateUserConfig(t, env)
+
+		runtimeDir := t.TempDir()
+		env.set("XDG_RUNTIME_DIR", runtimeDir)
+		env.set("CLAUDE_PID", "4242")
+
+		var stdout, stderr strings.Builder
+
+		code := runWithInput(env.get, []string{"hook", "session-start", "--client", "antigravity"}, strings.NewReader(`{"conversationId":"conv-1","hookEventName":"SessionStart"}`), &stdout, &stderr)
+		assert.Equal(t, 0, code, "the hook never blocks the session")
+		assert.Empty(t, stderr.String())
+
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stdout.String()), &raw))
+		assert.Equal(t, []string{"injectSteps"}, mapKeys(raw), "must emit strict Antigravity camelCase protojson only")
+
+		var output antigravityHookOutput
+		require.NoError(t, json.Unmarshal([]byte(stdout.String()), &output))
+		require.Len(t, output.InjectSteps, 1)
+		require.NotNil(t, output.InjectSteps[0].SystemMessage)
+		assert.Contains(t, output.InjectSteps[0].SystemMessage.SystemMessage, "Run `toolgate login`")
+
+		_, err := os.Stat(filepath.Join(runtimeDir, "toolgate", "4242"))
+		assert.True(t, os.IsNotExist(err), "must not write PID session file for antigravity")
+
+		home, err := tokenstore.HomeDir(env.get)
+		require.NoError(t, err)
+
+		_, err = os.Stat(filepath.Join(home, ".claude", "settings.json"))
+		assert.True(t, os.IsNotExist(err), "must not write ~/.claude/settings.json")
+
+		_, err = os.Stat(filepath.Join(home, ".gemini", "config", "config.json"))
+		assert.True(t, os.IsNotExist(err), "must not write ~/.gemini/config/config.json")
+	})
+
+	t.Run("healthy token command emits empty object without writing settings files", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		script := filepath.Join(dir, "token.sh")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho tok-ok\n"), 0o700))
+
+		env := testEnv{}
+		isolateUserConfig(t, env)
+		env.set("TOOLGATE_GATEWAY", "https://gateway.example.com")
+		env.set("TOOLGATE_TOKEN_COMMAND", script)
+
+		var stdout, stderr strings.Builder
+
+		code := runWithInput(env.get, []string{"hook", "session-start", "--client", "antigravity"}, strings.NewReader(`{}`), &stdout, &stderr)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr.String())
+		assert.Equal(t, "{}\n", stdout.String())
+
+		home, err := tokenstore.HomeDir(env.get)
+		require.NoError(t, err)
+
+		_, err = os.Stat(filepath.Join(home, ".claude", "settings.json"))
+		assert.True(t, os.IsNotExist(err))
+
+		_, err = os.Stat(filepath.Join(home, ".gemini", "config", "config.json"))
+		assert.True(t, os.IsNotExist(err))
+	})
+
+	t.Run("unsupported client exits with usage error", func(t *testing.T) {
+		t.Parallel()
+
+		env := testEnv{}
+		isolateUserConfig(t, env)
+
+		var stdout, stderr strings.Builder
+
+		code := runWithInput(env.get, []string{"hook", "session-start", "--client", "unknown"}, strings.NewReader(`{}`), &stdout, &stderr)
+		assert.Equal(t, 2, code)
+		assert.Empty(t, stdout.String())
+		assert.Contains(t, stderr.String(), "unsupported client")
+	})
+}

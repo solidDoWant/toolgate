@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,10 @@ const (
 	// signedOutContext is the context the hook gives Claude Code when the
 	// user is not signed in.
 	signedOutContext = "toolgate: you are not signed in, so the toolgate MCP servers are not available. Run `toolgate login` in a terminal, then restart Claude Code."
+
+	// antigravitySignedOutContext is the context the hook gives Antigravity
+	// when the user is not signed in.
+	antigravitySignedOutContext = "toolgate: you are not signed in, so the toolgate MCP servers are not available. Run `toolgate login` in a terminal, then restart Antigravity."
 
 	// maxHookInputBytes bounds the hook input read from standard input.
 	maxHookInputBytes = 64 << 10
@@ -50,6 +55,20 @@ type hookOutput struct {
 	} `json:"hookSpecificOutput"`
 }
 
+// antigravityHookOutput is the strict camelCase protojson answer expected by
+// Antigravity's SessionStart hook.
+type antigravityHookOutput struct {
+	InjectSteps []antigravityInjectStep `json:"injectSteps,omitempty"`
+}
+
+type antigravityInjectStep struct {
+	SystemMessage *antigravitySystemMessage `json:"systemMessage,omitempty"`
+}
+
+type antigravitySystemMessage struct {
+	SystemMessage string `json:"systemMessage"`
+}
+
 // hook runs `toolgate hook <event>`.
 func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "stop" || args[0] == "session-end") {
@@ -64,14 +83,55 @@ func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, st
 		return 0
 	}
 
-	if len(args) != 1 || args[0] != "session-start" {
-		_, _ = fmt.Fprintln(stderr, "Usage: toolgate hook session-start|stop|session-end")
+	if len(args) < 1 || args[0] != "session-start" {
+		_, _ = fmt.Fprintln(stderr, "Usage: toolgate hook session-start [--client claude|antigravity]|stop|session-end")
+
+		return 2
+	}
+
+	flags := flag.NewFlagSet("hook session-start", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+
+	clientFlag := flags.String("client", "claude", "client format: claude or antigravity")
+
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "toolgate hook session-start: unexpected argument %q\n", flags.Arg(0))
+
+		return 2
+	}
+
+	clientName := strings.ToLower(strings.TrimSpace(*clientFlag))
+	if clientName != "claude" && clientName != "antigravity" {
+		_, _ = fmt.Fprintf(stderr, "toolgate hook session-start: unsupported client %q (expected claude or antigravity)\n", *clientFlag)
 
 		return 2
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
 	defer cancel()
+
+	if clientName == "antigravity" {
+		// Antigravity parses stdout strictly as camelCase protojson and
+		// expects {} when healthy or injectSteps when reporting a problem.
+		message := antigravitySessionStart(ctx, getenv)
+
+		var output antigravityHookOutput
+		if message != "" {
+			output.InjectSteps = []antigravityInjectStep{
+				{SystemMessage: &antigravitySystemMessage{SystemMessage: message}},
+			}
+		}
+
+		if err := json.NewEncoder(stdout).Encode(output); err != nil {
+			_, _ = fmt.Fprintf(stderr, "toolgate hook: %v\n", err)
+		}
+
+		return 0
+	}
 
 	// The hook never blocks the session: every problem becomes context for
 	// the session, and the exit code is 0.
@@ -87,6 +147,50 @@ func hook(getenv func(string) string, args []string, stdin io.Reader, stdout, st
 	}
 
 	return 0
+}
+
+// antigravitySessionStart checks attestation and user credentials without
+// writing a PID session file or modifying ~/.claude/settings.json or
+// ~/.gemini/config/config.json. It returns an empty string when healthy.
+func antigravitySessionStart(ctx context.Context, getenv func(string) string) string {
+	if _, err := attestationSource(getenv).Token(ctx); err != nil {
+		return "toolgate: the attestation failed (" + err.Error() + ")."
+	}
+
+	if source := tokenCommandSource(getenv); source.Command != "" {
+		if _, err := tokenCommandGateway(ctx, getenv, source); err != nil {
+			return "toolgate: the token command failed (" + err.Error() + ")."
+		}
+
+		return ""
+	}
+
+	if socket := spiffe.Socket(getenv); socket != "" {
+		if _, err := spiffeGateway(ctx, getenv, socket); err != nil {
+			return "toolgate: the SPIFFE sign-in failed (" + err.Error() + ")."
+		}
+
+		return ""
+	}
+
+	dir, err := configDir(getenv)
+	if err != nil {
+		return "toolgate: " + err.Error()
+	}
+
+	clientSettings, err := login.LoadSettings(dir)
+	if err == nil {
+		_, err = headers.AccessToken(ctx, nil, clientSettings, tokenStoreFor(dir, clientSettings))
+		if err == nil {
+			return ""
+		}
+	}
+
+	if errors.Is(err, login.ErrNotSignedIn) || errors.Is(err, tokenstore.ErrNotFound) {
+		return antigravitySignedOutContext
+	}
+
+	return "toolgate: sign-in failed (" + err.Error() + "). Run `toolgate login` in a terminal, then restart Antigravity."
 }
 
 // sessionStart writes the session file, then syncs the settings, and returns
