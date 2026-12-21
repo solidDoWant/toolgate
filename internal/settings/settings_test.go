@@ -93,6 +93,8 @@ func TestNormalizeClient(t *testing.T) {
 		{name: "empty defaults to claude-code", raw: "", want: v1alpha1.SettingsClientClaudeCode, assertErr: require.NoError},
 		{name: "claude-code accepted", raw: "claude-code", want: v1alpha1.SettingsClientClaudeCode, assertErr: require.NoError},
 		{name: "antigravity accepted", raw: "antigravity", want: v1alpha1.SettingsClientAntigravity, assertErr: require.NoError},
+		{name: "whitespace-only rejected", raw: "   ", assertErr: require.Error},
+		{name: "padded client rejected", raw: " antigravity ", assertErr: require.Error},
 		{name: "unsupported rejected", raw: "unknown", assertErr: require.Error},
 	}
 
@@ -101,6 +103,25 @@ func TestNormalizeClient(t *testing.T) {
 			got, err := settings.NormalizeClient(test.raw)
 			test.assertErr(t, err)
 			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestNestedKeysForClient(t *testing.T) {
+	tests := []struct {
+		name   string
+		client string
+		want   []string
+	}{
+		{name: "claude-code returns nested keys", client: v1alpha1.SettingsClientClaudeCode, want: settings.NestedKeys},
+		{name: "antigravity returns nil", client: v1alpha1.SettingsClientAntigravity, want: nil},
+		{name: "unknown returns nil", client: "unknown", want: nil},
+		{name: "empty returns nil", client: "", want: nil},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, settings.NestedKeysForClient(test.client))
 		})
 	}
 }
@@ -114,6 +135,7 @@ func TestHandler(t *testing.T) {
 		// Listed out of name order: b-later must win over a-first.
 		profile("toolgate", "b-later", dev, `{"model":"haiku","env":{"BAR":"2"}}`),
 		profile("toolgate", "a-first", dev, `{"model":"opus","env":{"FOO":"1"}}`),
+		clientProfile("toolgate", "b-explicit-claude", v1alpha1.SettingsClientClaudeCode, dev, `{"env":{"EXPLICIT":"3"}}`),
 		clientProfile("toolgate", "a-agy", v1alpha1.SettingsClientAntigravity, dev, `{"verbosity":"low","showTips":true}`),
 		clientProfile("toolgate", "b-agy", v1alpha1.SettingsClientAntigravity, dev, `{"verbosity":"high","usageIndicators":true}`),
 		clientProfile("toolgate", "c-bad-client", "invalid-client", dev, `{"bad":true}`),
@@ -151,7 +173,7 @@ func TestHandler(t *testing.T) {
 	t.Run("matching profiles merged in name order excluding antigravity and invalid client", func(t *testing.T) {
 		recorder := get(settings.Path, provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","BAR":"2"}}`, recorder.Body.String())
+		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","EXPLICIT":"3","BAR":"2"}}`, recorder.Body.String())
 	})
 
 	t.Run("antigravity query returns only antigravity profiles merged in name order", func(t *testing.T) {
@@ -163,7 +185,7 @@ func TestHandler(t *testing.T) {
 	t.Run("explicit claude-code query matches default behavior", func(t *testing.T) {
 		recorder := get(settings.Path+"?client=claude-code", provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","BAR":"2"}}`, recorder.Body.String())
+		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","EXPLICIT":"3","BAR":"2"}}`, recorder.Body.String())
 	})
 
 	t.Run("unsupported client query is refused", func(t *testing.T) {

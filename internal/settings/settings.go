@@ -48,7 +48,7 @@ var NestedKeys = []string{"permissions", "env"}
 // NormalizeClient validates raw and returns its canonical client name. An
 // empty value defaults to v1alpha1.SettingsClientClaudeCode.
 func NormalizeClient(raw string) (string, error) {
-	switch strings.TrimSpace(raw) {
+	switch raw {
 	case "", v1alpha1.SettingsClientClaudeCode:
 		return v1alpha1.SettingsClientClaudeCode, nil
 	case v1alpha1.SettingsClientAntigravity:
@@ -60,14 +60,14 @@ func NormalizeClient(raw string) (string, error) {
 }
 
 // NestedKeysForClient returns the top-level keys that merge one level deeper
-// for targetClient. Antigravity settings do not share Claude Code's nested
-// permissions or env schema, so their top-level keys replace whole.
+// for targetClient. Only Claude Code uses nested permissions and env merging;
+// other clients replace top-level keys whole.
 func NestedKeysForClient(targetClient string) []string {
-	if targetClient == v1alpha1.SettingsClientAntigravity {
-		return nil
+	if targetClient == v1alpha1.SettingsClientClaudeCode {
+		return NestedKeys
 	}
 
-	return NestedKeys
+	return nil
 }
 
 // Matches reports whether selector applies to identity. The identity must be
