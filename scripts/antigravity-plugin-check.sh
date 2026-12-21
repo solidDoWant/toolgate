@@ -23,6 +23,14 @@ fi
 config_dir="$(mktemp -d)"
 trap 'rm -rf "$config_dir"' EXIT
 
+# agy plugin validate checks that commands referenced by mcp_config.json exist on PATH.
+# Provide a throwaway toolgate stub so clean CI environments pass while any typo in
+# mcp_config.json (a command other than toolgate) still fails validation.
+stub_bin="$config_dir/bin"
+mkdir -p "$stub_bin"
+printf '#!/usr/bin/env sh\nexit 0\n' >"$stub_bin/toolgate"
+chmod +x "$stub_bin/toolgate"
+
 failed=""
 fail() {
 	echo "antigravity-plugin-check: $*" >&2
@@ -33,7 +41,7 @@ fail() {
 # Run validation and capture stdout and stderr separately so JSON findings remain parseable on error.
 validate_rc=0
 validate_err="$config_dir/validate.err"
-validate_out="$(agy plugin validate --json "$plugin_dir" 2>"$validate_err")" || validate_rc=$?
+validate_out="$(PATH="$PATH:$stub_bin" agy plugin validate --json "$plugin_dir" 2>"$validate_err")" || validate_rc=$?
 
 if jq -e 'type == "object"' <<<"$validate_out" >/dev/null 2>&1; then
 	# Every error fails; warnings are allowed only for the expected "never loaded:" findings on co-located Claude Code files.
