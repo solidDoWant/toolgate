@@ -18,8 +18,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          SettingsProfile is a fragment of Claude Code settings handed to the
-          clients its selector matches.
+          SettingsProfile is a fragment of client settings handed to the clients its
+          selector matches.
         properties:
           apiVersion:
             description: |-
@@ -41,6 +41,15 @@ spec:
           spec:
             description: SettingsProfileSpec holds the settings and who gets them.
             properties:
+              client:
+                default: claude-code
+                description: |-
+                  Client names the client schema this profile targets: claude-code
+                  (default) or antigravity.
+                type: string
+                x-kubernetes-validations:
+                - message: client must be one of claude-code, antigravity
+                  rule: self in ['claude-code', 'antigravity']
               selector:
                 description: Selector says which identities get the profile.
                 properties:
@@ -65,8 +74,10 @@ spec:
                 type: object
               settings:
                 description: |-
-                  Settings is a Claude Code settings fragment (permissions, env, hooks
-                  and other keys), merged into the client's settings.json.
+                  Settings is a client settings fragment merged into the targeted
+                  client's settings.json. Claude Code profiles use keys such as
+                  permissions, env, and hooks; Antigravity profiles use Antigravity CLI
+                  keys such as verbosity, usageIndicators, altScreenMode, and showTips.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
             required:

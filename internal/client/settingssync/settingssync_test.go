@@ -94,3 +94,30 @@ func TestSyncKeepsAUserEditedKeyTheProfileDropped(t *testing.T) {
 	assert.Equal(t, []string{"model"}, result.UserChanged)
 	assert.JSONEq(t, `{"model":"sonnet"}`, fileContent(t, settingsPath))
 }
+
+func TestSyncWithNoNestedKeysReplacesTopLevelObjectsWhole(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "antigravity-cli", "settings.json")
+	ownedPath := filepath.Join(dir, "toolgate", settingssync.AntigravityOwnedFileName)
+
+	result, err := settingssync.SyncWithNestedKeys(
+		settingsPath,
+		ownedPath,
+		profileOf(t, `{"verbosity":"low","env":{"FOO":"1"}}`),
+		nil,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"env", "verbosity"}, result.Written)
+	assert.JSONEq(t, `{"verbosity":"low","env":{"FOO":"1"}}`, fileContent(t, settingsPath))
+
+	result, err = settingssync.SyncWithNestedKeys(
+		settingsPath,
+		ownedPath,
+		profileOf(t, `{"verbosity":"high","env":{"BAR":"2"}}`),
+		nil,
+	)
+	require.NoError(t, err)
+	assert.Empty(t, result.UserChanged)
+	assert.Equal(t, []string{"env", "verbosity"}, result.Written)
+	assert.JSONEq(t, `{"verbosity":"high","env":{"BAR":"2"}}`, fileContent(t, settingsPath))
+}

@@ -21,6 +21,7 @@ import (
 
 	"github.com/solidDoWant/toolgate/api/v1alpha1"
 	"github.com/solidDoWant/toolgate/internal/auth"
+	"github.com/solidDoWant/toolgate/internal/client/settingssync"
 	"github.com/solidDoWant/toolgate/internal/client/tokenstore"
 	"github.com/solidDoWant/toolgate/internal/config"
 	"github.com/solidDoWant/toolgate/internal/gateway"
@@ -255,8 +256,16 @@ func TestAntigravitySessionStartHook(t *testing.T) {
 		assert.True(t, os.IsNotExist(err), "must not write ~/.gemini/config/config.json")
 	})
 
-	t.Run("healthy token command emits empty object without writing settings files", func(t *testing.T) {
+	t.Run("healthy token command emits empty object without writing settings files when profile is empty", func(t *testing.T) {
 		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			assert.Equal(t, settings.Path, request.URL.Path)
+			assert.Equal(t, v1alpha1.SettingsClientAntigravity, request.URL.Query().Get(settings.ClientQueryParam))
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}))
+		defer server.Close()
 
 		dir := t.TempDir()
 		script := filepath.Join(dir, "token.sh")
@@ -264,7 +273,7 @@ func TestAntigravitySessionStartHook(t *testing.T) {
 
 		env := testEnv{}
 		isolateUserConfig(t, env)
-		env.set("TOOLGATE_GATEWAY", "https://gateway.example.com")
+		env.set("TOOLGATE_GATEWAY", server.URL)
 		env.set("TOOLGATE_TOKEN_COMMAND", script)
 
 		var stdout, stderr strings.Builder
@@ -282,6 +291,94 @@ func TestAntigravitySessionStartHook(t *testing.T) {
 
 		_, err = os.Stat(filepath.Join(home, ".gemini", "config", "config.json"))
 		assert.True(t, os.IsNotExist(err))
+
+		_, err = os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+		assert.True(t, os.IsNotExist(err))
+	})
+
+	t.Run("syncs only antigravity profiles into antigravity settings and reports user edits", func(t *testing.T) {
+		t.Parallel()
+
+		env := testEnv{}
+		isolateUserConfig(t, env)
+
+		runtimeDir := t.TempDir()
+		env.set("XDG_RUNTIME_DIR", runtimeDir)
+
+		provider := testutil.StartOIDCProvider(t, testutil.OIDCOptions{})
+		provider.AddUser(testutil.OIDCUser{Subject: "alice", Email: "alice@example.com", EmailVerified: true, Groups: []string{"dev"}})
+
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1alpha1.AddToScheme(scheme))
+
+		claudeProfile := profile("claude-dev", []string{"dev"}, `{"model":"opus","env":{"FOO":"1"}}`)
+		agyProfile := profile("agy-dev", []string{"dev"}, `{"verbosity":"low","showTips":true,"usageIndicators":true}`)
+		agyProfile.Spec.Client = v1alpha1.SettingsClientAntigravity
+		opsProfile := profile("agy-ops", []string{"ops"}, `{"altScreenMode":"always"}`)
+		opsProfile.Spec.Client = v1alpha1.SettingsClientAntigravity
+
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(claudeProfile, agyProfile, opsProfile).Build()
+		gatewayURL := startGatewayWithProfiles(t, provider, kube)
+
+		code, _, stderr := signInApproving(t, env, provider, "alice", "--gateway", gatewayURL)
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+
+		home, err := tokenstore.HomeDir(env.get)
+		require.NoError(t, err)
+
+		agySettingsPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+		require.NoError(t, os.MkdirAll(filepath.Dir(agySettingsPath), 0o700))
+		writeSettingsFile(t, agySettingsPath, map[string]any{"altScreenMode": "never"})
+
+		var stdout, stderrBuf strings.Builder
+
+		code = runWithInput(env.get, []string{"hook", "session-start", "--client", "antigravity"}, strings.NewReader(`{"conversationId":"conv-1"}`), &stdout, &stderrBuf)
+		require.Equal(t, 0, code, "stderr: %s", stderrBuf.String())
+		assert.Equal(t, "{}\n", stdout.String())
+
+		assert.Equal(t, map[string]any{
+			"altScreenMode":   "never",
+			"verbosity":       "low",
+			"showTips":        true,
+			"usageIndicators": true,
+		}, readSettingsFile(t, agySettingsPath))
+
+		_, err = os.Stat(filepath.Join(home, ".claude", "settings.json"))
+		assert.True(t, os.IsNotExist(err), "must not touch ~/.claude/settings.json")
+
+		cfgDir, err := configDir(env.get)
+		require.NoError(t, err)
+		_, err = os.Stat(filepath.Join(cfgDir, settingssync.OwnedFileName))
+		assert.True(t, os.IsNotExist(err), "must not write Claude Code owned-settings.json")
+		_, err = os.Stat(filepath.Join(cfgDir, settingssync.AntigravityOwnedFileName))
+		assert.NoError(t, err, "must write owned-settings-antigravity.json")
+
+		// User edits a key owned by toolgate; next session must leave it alone
+		// and report it in injectSteps systemMessage.
+		values := readSettingsFile(t, agySettingsPath)
+		values["verbosity"] = "high"
+		writeSettingsFile(t, agySettingsPath, values)
+
+		agyProfile.Spec.Settings.Raw = []byte(`{"verbosity":"minimal","showTips":true}`)
+		require.NoError(t, kube.Update(t.Context(), agyProfile))
+
+		stdout.Reset()
+		stderrBuf.Reset()
+
+		code = runWithInput(env.get, []string{"hook", "session-start", "--client", "antigravity"}, strings.NewReader(`{"conversationId":"conv-2"}`), &stdout, &stderrBuf)
+		require.Equal(t, 0, code, "stderr: %s", stderrBuf.String())
+
+		var output antigravityHookOutput
+		require.NoError(t, json.Unmarshal([]byte(stdout.String()), &output), "stdout: %s", stdout.String())
+		require.Len(t, output.InjectSteps, 1)
+		require.NotNil(t, output.InjectSteps[0].SystemMessage)
+		assert.Contains(t, output.InjectSteps[0].SystemMessage.SystemMessage, "verbosity")
+
+		assert.Equal(t, map[string]any{
+			"altScreenMode": "never",
+			"verbosity":     "high",
+			"showTips":      true,
+		}, readSettingsFile(t, agySettingsPath))
 	})
 
 	t.Run("unsupported client exits with usage error", func(t *testing.T) {

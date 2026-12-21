@@ -25,6 +25,13 @@ func profile(namespace, name string, selector v1alpha1.ProfileSelector, fragment
 	}
 }
 
+func clientProfile(namespace, name, targetClient string, selector v1alpha1.ProfileSelector, fragment string) *v1alpha1.SettingsProfile {
+	obj := profile(namespace, name, selector, fragment)
+	obj.Spec.Client = targetClient
+
+	return obj
+}
+
 func TestMatches(t *testing.T) {
 	alice := auth.Identity{Principal: "alice", Groups: []string{"dev", "eu"}, Attestation: auth.AttestationUser}
 
@@ -63,6 +70,62 @@ func TestMergeIsPerKeyAndTheLaterProfileWins(t *testing.T) {
 		"env merges per key; other keys, like hooks, are replaced whole")
 }
 
+func TestMergeForClientAntigravityReplacesTopLevelKeysWhole(t *testing.T) {
+	merged, err := settings.MergeForClient(v1alpha1.SettingsClientAntigravity, []map[string]json.RawMessage{
+		{"verbosity": json.RawMessage(`"low"`), "env": json.RawMessage(`{"FOO":"1"}`), "showTips": json.RawMessage(`true`)},
+		{"verbosity": json.RawMessage(`"high"`), "env": json.RawMessage(`{"BAR":"2"}`), "altScreenMode": json.RawMessage(`"auto"`)},
+	})
+	require.NoError(t, err)
+
+	encoded, err := json.Marshal(merged)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"verbosity":"high","env":{"BAR":"2"},"showTips":true,"altScreenMode":"auto"}`, string(encoded),
+		"antigravity profiles must not apply Claude Code nested key merging")
+}
+
+func TestNormalizeClient(t *testing.T) {
+	tests := []struct {
+		name      string
+		raw       string
+		want      string
+		assertErr require.ErrorAssertionFunc
+	}{
+		{name: "empty defaults to claude-code", raw: "", want: v1alpha1.SettingsClientClaudeCode, assertErr: require.NoError},
+		{name: "claude-code accepted", raw: "claude-code", want: v1alpha1.SettingsClientClaudeCode, assertErr: require.NoError},
+		{name: "antigravity accepted", raw: "antigravity", want: v1alpha1.SettingsClientAntigravity, assertErr: require.NoError},
+		{name: "whitespace-only rejected", raw: "   ", assertErr: require.Error},
+		{name: "padded client rejected", raw: " antigravity ", assertErr: require.Error},
+		{name: "unsupported rejected", raw: "unknown", assertErr: require.Error},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := settings.NormalizeClient(test.raw)
+			test.assertErr(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestNestedKeysForClient(t *testing.T) {
+	tests := []struct {
+		name   string
+		client string
+		want   []string
+	}{
+		{name: "claude-code returns nested keys", client: v1alpha1.SettingsClientClaudeCode, want: settings.NestedKeys},
+		{name: "antigravity returns nil", client: v1alpha1.SettingsClientAntigravity, want: nil},
+		{name: "unknown returns nil", client: "unknown", want: nil},
+		{name: "empty returns nil", client: "", want: nil},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, settings.NestedKeysForClient(test.client))
+		})
+	}
+}
+
 func TestHandler(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -72,6 +135,10 @@ func TestHandler(t *testing.T) {
 		// Listed out of name order: b-later must win over a-first.
 		profile("toolgate", "b-later", dev, `{"model":"haiku","env":{"BAR":"2"}}`),
 		profile("toolgate", "a-first", dev, `{"model":"opus","env":{"FOO":"1"}}`),
+		clientProfile("toolgate", "b-explicit-claude", v1alpha1.SettingsClientClaudeCode, dev, `{"env":{"EXPLICIT":"3"}}`),
+		clientProfile("toolgate", "a-agy", v1alpha1.SettingsClientAntigravity, dev, `{"verbosity":"low","showTips":true}`),
+		clientProfile("toolgate", "b-agy", v1alpha1.SettingsClientAntigravity, dev, `{"verbosity":"high","usageIndicators":true}`),
+		clientProfile("toolgate", "c-bad-client", "invalid-client", dev, `{"bad":true}`),
 		profile("toolgate", "c-ops", v1alpha1.ProfileSelector{Groups: []string{"ops"}}, `{"theme":"dark"}`),
 		profile("toolgate", "d-broken", dev, `{"env":"not an object"}`),
 		profile("elsewhere", "e-unwatched", dev, `{"editor":"vim"}`),
@@ -85,8 +152,8 @@ func TestHandler(t *testing.T) {
 	handler := &settings.Handler{Reader: kube, Namespaces: []string{"toolgate"}}
 	handler.Register(mux, func(next http.Handler) http.Handler { return authenticator.Middleware(next, false) })
 
-	get := func(token string) *httptest.ResponseRecorder {
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, settings.Path, nil)
+	get := func(target, token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
 		if token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -98,19 +165,37 @@ func TestHandler(t *testing.T) {
 	}
 
 	t.Run("unauthenticated is refused", func(t *testing.T) {
-		recorder := get("")
+		recorder := get(settings.Path, "")
 		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 		assert.NotContains(t, recorder.Body.String(), "opus")
 	})
 
-	t.Run("matching profiles merged in name order", func(t *testing.T) {
-		recorder := get(provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
+	t.Run("matching profiles merged in name order excluding antigravity and invalid client", func(t *testing.T) {
+		recorder := get(settings.Path, provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","BAR":"2"}}`, recorder.Body.String())
+		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","EXPLICIT":"3","BAR":"2"}}`, recorder.Body.String())
+	})
+
+	t.Run("antigravity query returns only antigravity profiles merged in name order", func(t *testing.T) {
+		recorder := get(settings.Path+"?client=antigravity", provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		assert.JSONEq(t, `{"verbosity":"high","showTips":true,"usageIndicators":true}`, recorder.Body.String())
+	})
+
+	t.Run("explicit claude-code query matches default behavior", func(t *testing.T) {
+		recorder := get(settings.Path+"?client=claude-code", provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		assert.JSONEq(t, `{"model":"haiku","env":{"FOO":"1","EXPLICIT":"3","BAR":"2"}}`, recorder.Body.String())
+	})
+
+	t.Run("unsupported client query is refused", func(t *testing.T) {
+		recorder := get(settings.Path+"?client=unsupported", provider.MintAccessToken(t, testutil.TokenClaims{Subject: "alice", Groups: []string{"dev"}}))
+		require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+		assert.Contains(t, recorder.Body.String(), "unsupported client")
 	})
 
 	t.Run("no matching profile", func(t *testing.T) {
-		recorder := get(provider.MintAccessToken(t, testutil.TokenClaims{Subject: "bob", Groups: []string{"qa"}}))
+		recorder := get(settings.Path, provider.MintAccessToken(t, testutil.TokenClaims{Subject: "bob", Groups: []string{"qa"}}))
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 		assert.JSONEq(t, `{}`, recorder.Body.String())
 	})
