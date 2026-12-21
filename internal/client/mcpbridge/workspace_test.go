@@ -88,6 +88,12 @@ func TestWorkspaceDirFromRoots(t *testing.T) { //nolint:staticcheck // Antigravi
 			want:     "/tmp/project-a",
 		},
 		{
+			name:     "percent-encoded file URI decoded",
+			roots:    []*mcp.Root{{URI: "file:///tmp/my%20project"}}, //nolint:staticcheck // Antigravity exposes workspace paths through MCP roots/list
+			fallback: "/tmp/fallback",
+			want:     "/tmp/my project",
+		},
+		{
 			name:     "non-file URI skipped",
 			roots:    []*mcp.Root{{URI: "https://example.com/repo"}, {URI: "file:///tmp/local"}}, //nolint:staticcheck // Antigravity exposes workspace paths through MCP roots/list
 			fallback: "/tmp/fallback",
