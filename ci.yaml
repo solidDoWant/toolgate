@@ -89,13 +89,15 @@ stages:
       agy_dir="$XDG_CACHE_HOME/agy/$agy_version" &&
       if [ ! -x "$agy_dir/agy" ]; then
         mkdir -p "$agy_dir" &&
-        agy_tmp="$(mktemp -d)" &&
-        curl -fsSL -o "$agy_tmp/cli.tar.gz" "$agy_url" &&
-        echo "$agy_sha256  $agy_tmp/cli.tar.gz" | sha256sum -c - &&
-        tar -xzf "$agy_tmp/cli.tar.gz" -C "$agy_tmp" antigravity &&
-        mv "$agy_tmp/antigravity" "$agy_dir/agy" &&
-        chmod +x "$agy_dir/agy" &&
-        rm -rf "$agy_tmp";
+        (
+          agy_tmp="$(mktemp -d "$agy_dir/.tmp.XXXXXX")" &&
+          trap 'rm -rf "$agy_tmp"' EXIT &&
+          curl -fsSL -o "$agy_tmp/cli.tar.gz" "$agy_url" &&
+          echo "$agy_sha256  $agy_tmp/cli.tar.gz" | sha256sum -c - &&
+          tar -xzf "$agy_tmp/cli.tar.gz" -C "$agy_tmp" antigravity &&
+          chmod +x "$agy_tmp/antigravity" &&
+          mv "$agy_tmp/antigravity" "$agy_dir/agy"
+        );
       fi &&
       nix shell --inputs-from . nixpkgs#nodejs -c sh -c '
       npm install --global --prefix "$XDG_CACHE_HOME/claude-code" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.318 >/dev/null &&

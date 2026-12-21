@@ -36,7 +36,7 @@ validate_err="$config_dir/validate.err"
 validate_out="$(agy plugin validate --json "$plugin_dir" 2>"$validate_err")" || validate_rc=$?
 
 if jq -e 'type == "object"' <<<"$validate_out" >/dev/null 2>&1; then
-	# Every error fails; warnings are allowed only for the co-located Claude Code files.
+	# Every error fails; warnings are allowed only for the expected "never loaded:" findings on co-located Claude Code files.
 	while IFS= read -r finding; do
 		[[ -n "$finding" ]] || continue
 		fail "$finding"
@@ -45,7 +45,9 @@ if jq -e 'type == "object"' <<<"$validate_out" >/dev/null 2>&1; then
 			.findings[]? |
 			if .severity == "error" then
 				"validation error in \(.file // "<unknown>"): \(.message)"
-			elif .severity == "warning" and (.file != ".mcp.json" and .file != "hooks/hooks.json") then
+			elif .severity == "warning" and (
+				((.file == ".mcp.json" or .file == "hooks/hooks.json") and ((.message // "") | startswith("never loaded:"))) | not
+			) then
 				"unexpected validation warning in \(.file // "<unknown>"): \(.message)"
 			else
 				empty
