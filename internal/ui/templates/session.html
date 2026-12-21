@@ -1,10 +1,10 @@
 {{define "heading"}}<p class="m-0 mb-2 text-sm"><a href="/ui/sessions">All sessions</a></p>
-{{template "page-header" (dict "Title" "Session" "Summary" "One Claude Code connection: its servers, what it may use, and its latest tool calls.")}}{{end}}
+{{template "page-header" (dict "Title" "Session" "Summary" "One client connection: its servers, what it may use, and its latest tool calls.")}}{{end}}
 {{define "content"}}
 {{with .Data.Session}}<dl id="session" class="mb-6 grid grid-cols-1 gap-x-6 gap-y-3 rounded-lg border border-border bg-surface p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
 <div><dt class="text-xs text-muted">Who</dt><dd class="m-0">{{template "who" .Who}}</dd></div>
 <div><dt class="text-xs text-muted">Where</dt><dd class="m-0">{{template "ws" .WorkspaceLabel}} {{if .Verified}}<span class="badge badge-ok">verified</span>{{else}}<span class="badge badge-warn">unverified</span>{{end}}</dd></div>
-<div><dt class="text-xs text-muted">Client</dt><dd class="m-0">{{if .Client}}{{.Client}}{{else}}unknown client{{end}} <span class="badge badge-neutral">{{if .Connector}}connector{{else}}helper{{end}}</span></dd></div>
+<div><dt class="text-xs text-muted">Client</dt><dd class="m-0">{{if .Client}}{{.Client}}{{else}}unknown client{{end}} <span class="badge badge-neutral" title="{{.ConnectionHelp}}">{{.ConnectionMode}}</span></dd></div>
 <div><dt class="text-xs text-muted">State</dt><dd class="m-0">{{if eq .State.Name "resumable"}}<span class="badge badge-neutral">resumable until {{.State.Until.UTC}}</span>{{else}}<span class="badge {{if eq .State.Name "active"}}badge-ok{{else}}badge-neutral{{end}}">{{.State.Name}}</span>{{end}}</dd></div>
 <div><dt class="text-xs text-muted">Tool search</dt><dd class="m-0">{{if .ToolSearch}}on{{else}}off{{end}}</dd></div>
 <div><dt class="text-xs text-muted">Session</dt><dd class="m-0">{{template "full-id" .SessionID}}</dd></div>

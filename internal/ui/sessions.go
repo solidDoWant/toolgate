@@ -42,10 +42,13 @@ const (
 	// sets none.
 	DefaultSessionResumeWindow = 24 * time.Hour
 
-	// connectorPrefix starts the session ID of a connector session.
-	connectorPrefix = "mcp."
-
 	allUsers = "all"
+
+	modePlugin    = "plugin"
+	modeConnector = "connector"
+
+	helpPlugin    = "Connected through the toolgate plugin or bridge."
+	helpConnector = "Connected directly as an OAuth connector."
 )
 
 const (
@@ -78,7 +81,7 @@ func stateOf(now time.Time, row db.Session, resumeWindow time.Duration) sessionS
 	}
 
 	until := row.EndedAt.Time.Add(resumeWindow)
-	if !strings.HasPrefix(row.SessionID, connectorPrefix) && until.After(now) {
+	if !strings.HasPrefix(row.SessionID, auth.MCPSessionPrefix) && until.After(now) {
 		return sessionState{Name: stateResumable, Until: relativeTime(now, until)}
 	}
 
@@ -99,14 +102,18 @@ type sessionRow struct {
 	Attestation    string
 	// Verified is true for an attested workspace.
 	Verified bool
-	// Client is the client name and version, for example "Claude Code 2.1.319".
+	// Client is the client name and version, for example "Claude Code 2.1.319"
+	// or "antigravity-client v1.0.0".
 	Client string
-	// Connector is true for a connector session, false for a helper session.
-	Connector  bool
-	ToolSearch bool
-	State      sessionState
-	CreatedAt  time.Time
-	LastSeenAt time.Time
+	// ConnectionMode is "plugin" for a session connected through the toolgate
+	// plugin or bridge, or "connector" for a direct OAuth connector.
+	ConnectionMode string
+	// ConnectionHelp explains ConnectionMode on hover.
+	ConnectionHelp string
+	ToolSearch     bool
+	State          sessionState
+	CreatedAt      time.Time
+	LastSeenAt     time.Time
 	// Servers are the enabled servers, as namespace/name. The list page fills
 	// Servers and Activity.
 	Servers  []string
@@ -227,7 +234,21 @@ func clientText(name, version string) string {
 	return strings.TrimSpace(name + " " + version)
 }
 
+// connectionModeOf returns the badge label and hover help for a session's
+// connection mode. Direct OAuth connectors receive an mcp. session ID and
+// run without an attested workspace; local plugin or stdio-bridge sessions
+// either send a client session ID or carry an attested workspace.
+func connectionModeOf(row db.Session) (mode, help string) {
+	if strings.HasPrefix(row.SessionID, auth.MCPSessionPrefix) && row.Attestation != auth.AttestationAttested {
+		return modeConnector, helpConnector
+	}
+
+	return modePlugin, helpPlugin
+}
+
 func toSessionRow(row db.Session, now time.Time, resumeWindow time.Duration) sessionRow {
+	mode, help := connectionModeOf(row)
+
 	return sessionRow{
 		ID:             row.ID,
 		Principal:      row.Principal,
@@ -237,7 +258,8 @@ func toSessionRow(row db.Session, now time.Time, resumeWindow time.Duration) ses
 		WorkspaceLabel: labelWorkspace(row.Workspace),
 		Attestation:    row.Attestation,
 		Verified:       row.Attestation == "attested",
-		Connector:      strings.HasPrefix(row.SessionID, connectorPrefix),
+		ConnectionMode: mode,
+		ConnectionHelp: help,
 		ToolSearch:     row.ToolSearch,
 		State:          stateOf(now, row, resumeWindow),
 		CreatedAt:      row.CreatedAt.Time.UTC(),

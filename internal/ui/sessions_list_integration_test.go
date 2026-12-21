@@ -60,6 +60,7 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 	user := env.insertSession(t, "list-user", nil)
 
 	active := env.insertListedSession(t, "dave", "7f3a9c1e-1111-2222-3333-444444444444", "coder/main/toolgate-auto", "attested", "claude-code 2.1.319", 0, -1, true)
+	antigravity := env.insertListedSession(t, "dave", "mcp.11223344556677889900aabbccddeeff", "coder/main/antigravity", "attested", "antigravity-client v1.0.0", 1, -1, true)
 	idle := env.insertListedSession(t, "dave", "idle-session-0001", "claimed/laptop", "user", "", 30, -1, false)
 	_ = env.insertListedSession(t, "dave", "resumable-0001", "ws", "user", "", 120, 60, false)
 	_ = env.insertListedSession(t, "dave", "ended-0001", "ws", "user", "", 3000, 2000, false)
@@ -74,18 +75,35 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 
 	link := func(id int64) string { return "/ui/sessions/" + itoa(id) + `"` }
 
-	t.Run("an active verified helper session", func(t *testing.T) {
-		row := rowFor(list("?state=all"), link(active))
+	t.Run("an active verified Claude Code plugin session", func(t *testing.T) {
+		page := list("?state=all")
+		assert.Contains(t, page, "Each client connection to the gateway, with what it can reach and what it did in the last hour.")
+		assert.NotContains(t, page, "Each Claude Code connection")
+
+		row := rowFor(page, link(active))
 		assert.Contains(t, row, "Coder workspace toolgate-auto")
 		assert.Contains(t, row, `title="coder/main/toolgate-auto"`)
 		assert.Contains(t, row, "verified</span>")
 		assert.NotContains(t, row, "unverified")
 		assert.Contains(t, row, "claude-code 2.1.319")
-		assert.Contains(t, row, "helper</span>")
+		assert.Contains(t, row, "plugin</span>")
+		assert.NotContains(t, row, "helper</span>")
 		assert.Contains(t, row, "badge-ok\">active</span>")
 		assert.Contains(t, row, "just now")
 		assert.Contains(t, row, `title="7f3a9c1e-1111-2222-3333-444444444444"`)
 		assert.Contains(t, row, ">you</span>")
+	})
+
+	t.Run("an active verified Antigravity bridge session", func(t *testing.T) {
+		row := rowFor(list("?state=all"), link(antigravity))
+		assert.Contains(t, row, "Coder workspace antigravity")
+		assert.Contains(t, row, "verified</span>")
+		assert.Contains(t, row, "antigravity-client v1.0.0")
+		assert.Contains(t, row, "plugin</span>")
+		assert.NotContains(t, row, "connector</span>")
+		assert.NotContains(t, row, "helper</span>")
+		assert.Contains(t, row, "badge-ok\">active</span>")
+		assert.Contains(t, row, `title="mcp.11223344556677889900aabbccddeeff"`)
 	})
 
 	t.Run("an idle unverified session", func(t *testing.T) {
@@ -97,7 +115,7 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 		assert.Contains(t, row, "30 min ago")
 	})
 
-	t.Run("an ended helper session inside the resume window can be resumed", func(t *testing.T) {
+	t.Run("an ended plugin session inside the resume window can be resumed", func(t *testing.T) {
 		row := rowFor(list("?state=all"), `title="resumable-0001"`)
 		assert.Contains(t, row, "resumable until 20")
 		assert.NotContains(t, row, `href="/ui/sessions/`)
@@ -117,6 +135,7 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 	t.Run("the default is the active sessions of the user", func(t *testing.T) {
 		page := list("")
 		assert.Contains(t, page, link(active))
+		assert.Contains(t, page, link(antigravity))
 		assert.NotContains(t, page, link(idle))
 		assert.NotContains(t, page, "resumable")
 	})
@@ -124,6 +143,7 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 	t.Run("recent keeps sessions seen in the last 24 hours", func(t *testing.T) {
 		page := list("?state=recent")
 		assert.Contains(t, page, link(active))
+		assert.Contains(t, page, link(antigravity))
 		assert.Contains(t, page, link(idle))
 	})
 
@@ -135,9 +155,10 @@ func TestSessionsListShowsEachSessionState(t *testing.T) {
 		assert.Contains(t, page, `name="state" value="all" checked`)
 	})
 
-	t.Run("the empty state links to quick setup", func(t *testing.T) {
+	t.Run("the empty state links to quick setup with harness-agnostic copy", func(t *testing.T) {
 		page := list("?workspace=none")
-		assert.Contains(t, page, "Sessions appear when Claude Code connects through the toolgate plugin")
+		assert.Contains(t, page, "Sessions appear when a client connects through the toolgate plugin or a connector.")
+		assert.NotContains(t, page, "Claude Code")
 		assert.Contains(t, page, `href="/ui/setup"`)
 	})
 }
