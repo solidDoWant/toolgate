@@ -35,6 +35,11 @@ lint: ## Run every linter and check (golangci-lint, go mod tidy, shellcheck, Pyt
 	$(MAKE) --no-print-directory chart-lint || failed="$$failed chart-lint"; \
 	if [ -n "$$failed" ]; then echo "lint failed:$$failed" >&2; exit 1; fi
 
+.PHONY: check-python
+check-python: ## Check that every Python script parses, then run the agent scheduler tests.
+	./scripts/check-python.sh
+	./scripts/agents/scheduler_test.py
+
 .PHONY: lint-fix
 lint-fix: ## Run golangci-lint and apply its fixes.
 	golangci-lint run --fix ./...
