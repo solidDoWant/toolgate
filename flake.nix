@@ -37,10 +37,15 @@
           if goModToolchain != null then builtins.head goModToolchain
           else if goModGo != null then builtins.head goModGo
           else throw "toolgate: go.mod has neither a `toolchain goX.Y.Z` nor a `go X.Y.Z` line";
-        # Pinned to the 1.26 series: nixpkgs' default Go (1.27.3) still has
-        # GO-2026-6859, which the image build's govulncheck refuses. Move to
-        # pkgs.go once nixpkgs ships a Go 1.27 with the fix.
-        goPkg = pkgs.go_1_26;
+        # Override Go to 1.27.5 until nixpkgs-unstable advances past 1.27.4,
+        # which still has stdlib vulnerabilities that govulncheck refuses.
+        goPkg = pkgs.go_1_27.overrideAttrs (_: {
+          version = "1.27.5";
+          src = pkgs.fetchurl {
+            url = "https://go.dev/dl/go1.27.5.src.tar.gz";
+            hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
+          };
+        });
         go =
           if pkgs.lib.versionAtLeast goPkg.version minimumGoVersion then goPkg
           else throw "toolgate: go.mod asks for Go ${minimumGoVersion}, but nixpkgs has Go ${goPkg.version}; update flake.lock (nix flake update nixpkgs) or lower go.mod.";

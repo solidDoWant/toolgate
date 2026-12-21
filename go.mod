@@ -1,6 +1,6 @@
 module github.com/solidDoWant/toolgate
 
-go 1.26.12
+go 1.27.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -12,7 +12,7 @@ require (
 	github.com/chromedp/chromedp v0.24.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875
+	github.com/go-json-experiment/json v1.27.1-0.20261211095730-fb1a48ee86b6
 	github.com/go-logr/logr v1.4.4
 	github.com/gobwas/glob v0.2.3
 	github.com/gofrs/flock v0.13.2
