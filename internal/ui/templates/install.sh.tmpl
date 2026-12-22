@@ -70,7 +70,7 @@ aarch64 | arm64) arch=arm64 ;;
 esac
 
 asset="toolgate-$os-$arch"
-base="$RELEASE_URL/$VERSION"
+base="$RELEASE_URL/v$VERSION"
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
 

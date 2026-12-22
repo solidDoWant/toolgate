@@ -171,7 +171,7 @@ func TestInstallScriptDryRunPrintsStepsAndPinsTheVersion(t *testing.T) {
 	output, err := env.run(t, "", "--dry-run")
 	require.NoError(t, err, output)
 
-	base := "https://github.com/solidDoWant/toolgate/releases/download/" + sampleVersion
+	base := "https://github.com/solidDoWant/toolgate/releases/download/v" + sampleVersion
 
 	assert.Contains(t, output, "curl -fsSL -o")
 	assert.Contains(t, output, base+"/toolgate-linux-")
