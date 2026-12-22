@@ -16,6 +16,10 @@ const (
 	Name = "antigravity.token.usage"
 	// Unit is the metric unit reported to OTLP receivers.
 	Unit = "tokens"
+	// CostName is the cumulative monotonic estimated cost counter name.
+	CostName = "antigravity.cost.usage"
+	// CostUnit is the currency unit reported for estimated costs.
+	CostUnit = "USD"
 	// AttributeSessionID holds the Antigravity conversation ID.
 	AttributeSessionID = "session.id"
 	// AttributeModel holds the model identifier for a token count.
@@ -31,6 +35,8 @@ const (
 	TypeOutput = "output"
 	// TypeCacheRead counts tokens served from the prompt cache.
 	TypeCacheRead = "cacheRead"
+	// TypeCacheCreation counts tokens written to the prompt cache.
+	TypeCacheCreation = "cacheCreation"
 )
 
 // Metrics returns a cumulative monotonic Sum metric carrying the session's

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,9 +40,10 @@ type dashboard struct {
 	Tags       []string `json:"tags"`
 	Templating struct {
 		List []struct {
-			Name  string `json:"name"`
-			Type  string `json:"type"`
-			Query any    `json:"query"`
+			Name       string `json:"name"`
+			Type       string `json:"type"`
+			Query      any    `json:"query"`
+			Definition string `json:"definition"`
 		} `json:"list"`
 	} `json:"templating"`
 	Panels []struct {
@@ -360,7 +362,7 @@ func TestUsageDashboardHasItsVariablesAndNoGatewayMetrics(t *testing.T) {
 
 		for _, target := range panel.Targets {
 			assert.True(t,
-				strings.Contains(target.Expr, `($client)\.token\.usage`) || strings.Contains(target.Expr, "claude_code.cost.usage"),
+				strings.Contains(target.Expr, `($client)\\.token\\.usage`) || strings.Contains(target.Expr, `($client)\\.cost\\.usage`),
 				"%s: %s", panel.Title, target.Expr,
 			)
 		}
@@ -474,7 +476,7 @@ func TestUsageDashboardShowsCostOverTheRange(t *testing.T) {
 		}
 
 		for _, target := range panel.Targets {
-			if strings.Contains(target.Expr, "claude_code.cost.usage") && strings.Contains(target.Expr, "[$__range]") {
+			if strings.Contains(target.Expr, `($client)\\.cost\\.usage`) && strings.Contains(target.Expr, "[$__range]") {
 				found = true
 			}
 		}
@@ -541,4 +543,63 @@ func TestChartPassesAllowContent(t *testing.T) {
 	env := gatewayEnv(t, renderQuickStart(t, "--set", "config.allowContent=true"))
 
 	assert.Equal(t, "true", env["TOOLGATE_TELEMETRY_ALLOW_CONTENT"])
+}
+
+// Double-quoted strings in PromQL and MetricsQL use Go-style backslash
+// escapes, so a regex dot written as \\. in JSON becomes an invalid \. escape
+// once JSON is decoded. Every quoted literal in dashboard queries must unquote
+// cleanly.
+func TestDashboardPromQLStringLiteralsAreValid(t *testing.T) {
+	t.Parallel()
+
+	literal := regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
+
+	for file, board := range loadDashboards(t) {
+		var queries []string
+
+		for _, variable := range board.Templating.List {
+			if variable.Type != "query" {
+				continue
+			}
+
+			if variable.Definition != "" {
+				queries = append(queries, variable.Definition)
+			}
+
+			switch query := variable.Query.(type) {
+			case string:
+				queries = append(queries, query)
+			case map[string]any:
+				if inner, ok := query["query"].(string); ok {
+					queries = append(queries, inner)
+				}
+			}
+		}
+
+		for _, panel := range board.Panels {
+			for _, target := range panel.Targets {
+				if target.Expr != "" {
+					queries = append(queries, target.Expr)
+				}
+			}
+		}
+
+		for _, query := range queries {
+			for _, lit := range literal.FindAllString(query, -1) {
+				_, err := strconv.Unquote(lit)
+				assert.NoError(t, err, "%s: invalid string literal %s in %s", file, lit, query)
+			}
+		}
+	}
+}
+
+func TestChartPassesModelPricing(t *testing.T) {
+	t.Parallel()
+
+	env := gatewayEnv(t, renderQuickStart(t,
+		"--set", "config.modelPricingURL=https://models.dev/api.json",
+		"--set", "config.modelPricingRefresh=12h"))
+
+	assert.Equal(t, "https://models.dev/api.json", env["TOOLGATE_TELEMETRY_MODEL_PRICING_URL"])
+	assert.Equal(t, "12h", env["TOOLGATE_TELEMETRY_MODEL_PRICING_REFRESH"])
 }

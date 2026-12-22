@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"github.com/solidDoWant/toolgate/internal/auth"
+	"github.com/solidDoWant/toolgate/internal/telemetry/pricing"
 	"github.com/solidDoWant/toolgate/internal/telemetry/titlemetric"
 )
 
@@ -111,6 +112,7 @@ type stamper struct {
 	allowContent bool
 	// dropSessionID removes `session.id` from metric data points.
 	dropSessionID bool
+	pricing       pricing.Lookup
 }
 
 // normalizeKey replaces every character outside [A-Za-z0-9] with `_` and
@@ -240,6 +242,8 @@ func (s stamper) metrics(metrics pmetric.Metrics) {
 			for metricIndex := range list.Len() {
 				s.metric(list.At(metricIndex))
 			}
+
+			deriveAntigravityCost(scope, s.pricing)
 		}
 	}
 }

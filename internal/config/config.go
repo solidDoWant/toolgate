@@ -25,6 +25,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/solidDoWant/toolgate/internal/telemetry/pricing"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -136,6 +138,19 @@ type Config struct {
 	// `true` only when the telemetry backend is allowed to hold user
 	// content. The gateway then sends that content to the backend.
 	TelemetryAllowContent bool `json:"telemetry.allowContent" env:"TOOLGATE_TELEMETRY_ALLOW_CONTENT"`
+
+	// The URL of a models.dev-compatible JSON pricing catalog (such as
+	// `https://models.dev/api.json`) used to derive `antigravity.cost.usage`
+	// (USD) from `antigravity.token.usage`. Empty disables cost estimation.
+	// It must be an `http://` or `https://` URL with a host. The chart sets
+	// it from `config.modelPricingURL`.
+	TelemetryModelPricingURL string `json:"telemetry.modelPricingURL" env:"TOOLGATE_TELEMETRY_MODEL_PRICING_URL"`
+
+	// How often the gateway refreshes the pricing catalog from
+	// `telemetry.modelPricingURL`. Write it as a Go duration, such as `24h`.
+	// It must be at least `5m`. The chart sets it from
+	// `config.modelPricingRefresh`.
+	TelemetryModelPricingRefresh Duration `json:"telemetry.modelPricingRefresh" env:"TOOLGATE_TELEMETRY_MODEL_PRICING_REFRESH"`
 
 	// The issuer URL of the OIDC identity provider (IdP) that users sign in
 	// with, such as `https://idp.example.com/realms/main`. Required. The
@@ -816,6 +831,7 @@ func Default() Config {
 		ToolSearchEmbeddingsTimeout: Duration(2 * time.Second),
 
 		ToolSearchEmbeddingsScaleToZeroIdleTimeout: Duration(15 * time.Minute),
+		TelemetryModelPricingRefresh:               Duration(pricing.DefaultRefresh),
 	}
 }
 
@@ -1325,6 +1341,17 @@ func (c Config) Validate() []error {
 	problems = append(problems, c.validateSPIFFETrustDomains()...)
 	problems = append(problems, c.validateWorkspaceAttestation()...)
 	problems = append(problems, c.validateWorkspaceKeys()...)
+
+	if c.TelemetryModelPricingURL != "" {
+		pricingURL, err := url.Parse(c.TelemetryModelPricingURL)
+		if err != nil || (pricingURL.Scheme != "http" && pricingURL.Scheme != "https") || pricingURL.Host == "" {
+			problems = append(problems, fmt.Errorf("telemetry.modelPricingURL: %q is not an http or https URL", c.TelemetryModelPricingURL))
+		}
+	}
+
+	if c.TelemetryModelPricingRefresh < Duration(pricing.MinRefresh) {
+		problems = append(problems, errors.New("telemetry.modelPricingRefresh: must be at least 5m"))
+	}
 
 	if c.AuditPayloads && c.AuditS3Bucket == "" {
 		problems = append(problems, errors.New("auditS3Bucket: required when auditPayloads is true"))
