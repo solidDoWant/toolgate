@@ -158,6 +158,13 @@ func TestAbandonedMCPSessionsGiveBackMemoryAndGoroutines(t *testing.T) {
 		ids = append(ids, fixture.initializeRaw(t, alice()))
 	}
 
+	// Wait for every abandoned copy to be released before checking goroutines
+	// and heap: the goroutine tolerance can be met while the last few timers
+	// have not fired yet.
+	require.Eventually(t, func() bool {
+		return gateway.HeldMCPSessions(fixture.handlers[0]) == 0
+	}, 60*time.Second, idleTimeout/5, "every abandoned copy is released")
+
 	require.Eventually(t, func() bool {
 		goroutines, _ := goroutinesAndHeap()
 
@@ -167,8 +174,6 @@ func TestAbandonedMCPSessionsGiveBackMemoryAndGoroutines(t *testing.T) {
 	_, heap := goroutinesAndHeap()
 	// Each abandoned session held about 80 KB, 20 MB in all.
 	assert.Less(t, heap, baseHeap+8<<20, "heap %d KiB, baseline %d KiB", heap>>10, baseHeap>>10)
-
-	assert.Zero(t, gateway.HeldMCPSessions(fixture.handlers[0]), "every abandoned copy is released")
 	assert.Equal(t, http.StatusOK, fixture.pingStatus(t, alice(), ids[0]), "a released session is adopted again")
 }
 
