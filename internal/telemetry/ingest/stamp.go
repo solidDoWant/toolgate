@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"log/slog"
 	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -113,6 +114,7 @@ type stamper struct {
 	// dropSessionID removes `session.id` from metric data points.
 	dropSessionID bool
 	pricing       pricing.Lookup
+	logger        *slog.Logger
 }
 
 // normalizeKey replaces every character outside [A-Za-z0-9] with `_` and
@@ -243,7 +245,7 @@ func (s stamper) metrics(metrics pmetric.Metrics) {
 				s.metric(list.At(metricIndex))
 			}
 
-			deriveAntigravityCost(scope, s.pricing)
+			deriveAntigravityCost(scope, s.pricing, s.logger)
 		}
 	}
 }

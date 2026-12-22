@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -30,22 +31,52 @@ func testIdentity() auth.Identity {
 	}
 }
 
+func findCostMetric(t *testing.T, metrics pmetric.Metrics) (pmetric.Metric, bool) {
+	t.Helper()
+
+	for rIdx := range metrics.ResourceMetrics().Len() {
+		scopes := metrics.ResourceMetrics().At(rIdx).ScopeMetrics()
+		for sIdx := range scopes.Len() {
+			list := scopes.At(sIdx).Metrics()
+			for mIdx := range list.Len() {
+				if list.At(mIdx).Name() == antigravitymetric.CostName {
+					return list.At(mIdx), true
+				}
+			}
+		}
+	}
+
+	return pmetric.Metric{}, false
+}
+
+func findCostMetricsInScope(scope pmetric.ScopeMetrics) []pmetric.Metric {
+	var out []pmetric.Metric
+
+	list := scope.Metrics()
+	for mIdx := range list.Len() {
+		if list.At(mIdx).Name() == antigravitymetric.CostName {
+			out = append(out, list.At(mIdx))
+		}
+	}
+
+	return out
+}
+
 func buildAntigravityMetrics(start, end time.Time) pmetric.Metrics {
 	metrics := pmetric.NewMetrics()
-	scope := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty()
-	metric := scope.Metrics().AppendEmpty()
-	metric.SetName(antigravitymetric.Name)
-	metric.SetUnit(antigravitymetric.Unit)
+	sum := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+	sum.SetName(antigravitymetric.Name)
+	sum.SetUnit("tokens")
 
-	sum := metric.SetEmptySum()
-	sum.SetIsMonotonic(true)
-	sum.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	emptySum := sum.SetEmptySum()
+	emptySum.SetIsMonotonic(true)
+	emptySum.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
 
-	add := func(sessionID, model, tokenType string, val int64) {
-		point := sum.DataPoints().AppendEmpty()
+	add := func(sessionID, model, tokenType string, value int64) {
+		point := emptySum.DataPoints().AppendEmpty()
 		point.SetStartTimestamp(pcommon.NewTimestampFromTime(start))
 		point.SetTimestamp(pcommon.NewTimestampFromTime(end))
-		point.SetIntValue(val)
+		point.SetIntValue(value)
 		point.Attributes().PutStr(antigravitymetric.AttributeSessionID, sessionID)
 		point.Attributes().PutStr(antigravitymetric.AttributeModel, model)
 		point.Attributes().PutStr(antigravitymetric.AttributeType, tokenType)
@@ -61,33 +92,17 @@ func buildAntigravityMetrics(start, end time.Time) pmetric.Metrics {
 	return metrics
 }
 
-func findCostMetric(t *testing.T, metrics pmetric.Metrics) (pmetric.Metric, bool) {
-	t.Helper()
-
-	scope := metrics.ResourceMetrics().At(0).ScopeMetrics().At(0)
-	for idx := range scope.Metrics().Len() {
-		metric := scope.Metrics().At(idx)
-		if metric.Name() == antigravitymetric.CostName {
-			return metric, true
-		}
-	}
-
-	return pmetric.Metric{}, false
-}
-
-func TestDeriveAntigravityCost(t *testing.T) {
+func TestDeriveAntigravityCostGroupsAndStamps(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
-	end := start.Add(5 * time.Minute)
-	rates := staticPricing{
-		// cacheWrite unset -> falls back to input rate (3.0)
-		"gemini-4-neon-high": {Input: 3.0, Output: 15.0, CacheRead: 0.15},
-		"gemini-helium-low":  {Input: 1.5, Output: 7.5, CacheRead: 0.075, CacheWrite: 2.0},
-	}
-
+	end := start.Add(time.Minute)
 	metrics := buildAntigravityMetrics(start, end)
-	s := stamper{identity: testIdentity(), pricing: rates}
+
+	s := stamper{identity: testIdentity(), pricing: staticPricing{
+		"gemini-4-neon-high": {Input: 3.0, Output: 15.0, CacheRead: 0.15, CacheWrite: 0},
+		"gemini-helium-low":  {Input: 1.5, Output: 7.5, CacheRead: 0.075},
+	}}
 	s.metrics(metrics)
 
 	costMetric, ok := findCostMetric(t, metrics)
@@ -108,9 +123,12 @@ func TestDeriveAntigravityCost(t *testing.T) {
 		got[model.Str()] = point
 	}
 
+	// 1M*3.0 + 0.5M*15.0 + 2M*0.15 + 1M*3.0 (cacheCreation fallback to input) = 13.80
 	neon := got["gemini-4-neon-high"]
-	// 1M*3 + 0.5M*15 + 2M*0.15 + 1M*3 (cacheCreation fallback to input) = 13.8
-	assert.InDelta(t, 13.8, neon.DoubleValue(), 1e-9)
+	assert.InDelta(t, 13.80, neon.DoubleValue(), 1e-9)
+	assert.Equal(t, pcommon.NewTimestampFromTime(start), neon.StartTimestamp())
+	assert.Equal(t, pcommon.NewTimestampFromTime(end), neon.Timestamp())
+
 	_, hasType := neon.Attributes().Get(antigravitymetric.AttributeType)
 	assert.False(t, hasType)
 
@@ -132,9 +150,12 @@ func TestDeriveAntigravityCostCacheWriteRate(t *testing.T) {
 
 	start := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 	metrics := pmetric.NewMetrics()
-	sum := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
-	sum.SetName(antigravitymetric.Name)
-	point := sum.SetEmptySum().DataPoints().AppendEmpty()
+	metric := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+	metric.SetName(antigravitymetric.Name)
+	sum := metric.SetEmptySum()
+	sum.SetIsMonotonic(true)
+	sum.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	point := sum.DataPoints().AppendEmpty()
 	point.SetStartTimestamp(pcommon.NewTimestampFromTime(start))
 	point.SetTimestamp(pcommon.NewTimestampFromTime(start.Add(time.Minute)))
 	point.SetIntValue(1_000_000)
@@ -200,7 +221,7 @@ func TestDeriveAntigravityCostNilAndExisting(t *testing.T) {
 	_, ok := findCostMetric(t, metrics)
 	assert.False(t, ok)
 
-	// Existing antigravity.cost.usage is not duplicated.
+	// Existing client-supplied antigravity.cost.usage is overwritten when pricing is enabled.
 	metrics2 := buildAntigravityMetrics(start, start.Add(time.Minute))
 	existing := metrics2.ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics().AppendEmpty()
 	existing.SetName(antigravitymetric.CostName)
@@ -209,13 +230,96 @@ func TestDeriveAntigravityCostNilAndExisting(t *testing.T) {
 	stamper{identity: testIdentity(), pricing: rates}.metrics(metrics2)
 
 	scope := metrics2.ResourceMetrics().At(0).ScopeMetrics().At(0)
-	count := 0
+	costMetrics := findCostMetricsInScope(scope)
+	require.Len(t, costMetrics, 1)
+	require.Equal(t, 1, costMetrics[0].Sum().DataPoints().Len())
+	assert.InDelta(t, 6.0, costMetrics[0].Sum().DataPoints().At(0).DoubleValue(), 1e-9)
+}
 
-	for idx := range scope.Metrics().Len() {
-		if scope.Metrics().At(idx).Name() == antigravitymetric.CostName {
-			count++
-		}
+func TestDeriveAntigravityCostInvalidValuesAndTemporality(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	metrics := pmetric.NewMetrics()
+	scope := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty()
+
+	addSum := func(temp pmetric.AggregationTemporality, value float64) {
+		m := scope.Metrics().AppendEmpty()
+		m.SetName(antigravitymetric.Name)
+		s := m.SetEmptySum()
+		s.SetIsMonotonic(true)
+		s.SetAggregationTemporality(temp)
+		p := s.DataPoints().AppendEmpty()
+		p.SetStartTimestamp(pcommon.NewTimestampFromTime(start))
+		p.SetTimestamp(pcommon.NewTimestampFromTime(end))
+		p.SetDoubleValue(value)
+		p.Attributes().PutStr(antigravitymetric.AttributeModel, "gemini-helium")
+		p.Attributes().PutStr(antigravitymetric.AttributeType, antigravitymetric.TypeInput)
 	}
 
-	assert.Equal(t, 1, count)
+	addSum(pmetric.AggregationTemporalityUnspecified, 1_000_000)
+	addSum(pmetric.AggregationTemporalityCumulative, math.NaN())
+	addSum(pmetric.AggregationTemporalityCumulative, math.Inf(1))
+	addSum(pmetric.AggregationTemporalityCumulative, 1_000_000)
+	addSum(pmetric.AggregationTemporalityDelta, 2_000_000)
+
+	stamper{identity: testIdentity(), pricing: staticPricing{
+		"gemini-helium": {Input: 1.5},
+	}}.metrics(metrics)
+
+	costMetrics := findCostMetricsInScope(scope)
+	require.Len(t, costMetrics, 2)
+
+	byTemp := map[pmetric.AggregationTemporality]float64{}
+
+	for _, m := range costMetrics {
+		require.Equal(t, 1, m.Sum().DataPoints().Len())
+		byTemp[m.Sum().AggregationTemporality()] = m.Sum().DataPoints().At(0).DoubleValue()
+	}
+
+	assert.InDelta(t, 1.5, byTemp[pmetric.AggregationTemporalityCumulative], 1e-9)
+	assert.InDelta(t, 3.0, byTemp[pmetric.AggregationTemporalityDelta], 1e-9)
+}
+
+func TestDeriveAntigravityCostMultipleScopesAndUnknownOnly(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	metrics := pmetric.NewMetrics()
+	rm := metrics.ResourceMetrics().AppendEmpty()
+
+	scopeKnown := rm.ScopeMetrics().AppendEmpty()
+	m1 := scopeKnown.Metrics().AppendEmpty()
+	m1.SetName(antigravitymetric.Name)
+	s1 := m1.SetEmptySum()
+	s1.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p1 := s1.DataPoints().AppendEmpty()
+	p1.SetStartTimestamp(pcommon.NewTimestampFromTime(start))
+	p1.SetTimestamp(pcommon.NewTimestampFromTime(end))
+	p1.SetIntValue(1_000_000)
+	p1.Attributes().PutStr(antigravitymetric.AttributeModel, "gemini-helium")
+	p1.Attributes().PutStr(antigravitymetric.AttributeType, antigravitymetric.TypeInput)
+
+	scopeUnknown := rm.ScopeMetrics().AppendEmpty()
+	m2 := scopeUnknown.Metrics().AppendEmpty()
+	m2.SetName(antigravitymetric.Name)
+	s2 := m2.SetEmptySum()
+	s2.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p2 := s2.DataPoints().AppendEmpty()
+	p2.SetStartTimestamp(pcommon.NewTimestampFromTime(start))
+	p2.SetTimestamp(pcommon.NewTimestampFromTime(end))
+	p2.SetIntValue(1_000_000)
+	p2.Attributes().PutStr(antigravitymetric.AttributeModel, "unknown-model")
+	p2.Attributes().PutStr(antigravitymetric.AttributeType, antigravitymetric.TypeInput)
+
+	stamper{identity: testIdentity(), pricing: staticPricing{
+		"gemini-helium": {Input: 2.0},
+	}}.metrics(metrics)
+
+	knownCosts := findCostMetricsInScope(scopeKnown)
+	require.Len(t, knownCosts, 1)
+	assert.InDelta(t, 2.0, knownCosts[0].Sum().DataPoints().At(0).DoubleValue(), 1e-9)
+	assert.Empty(t, findCostMetricsInScope(scopeUnknown))
 }

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,10 +30,12 @@ const (
 	fetchTimeout      = 15 * time.Second
 	maxBodyBytes      = 32 << 20
 	initialRetryDelay = time.Minute
+	maxRedirects      = 5
+	maxRefreshJitter  = 15 * time.Second
 )
 
-// canonicalProviders are loaded first so first-party list prices win over
-// resellers that expose the same model ID with marked-up or discounted rates.
+// canonicalProviders are the only providers parsed from the catalog so
+// third-party resellers cannot override or flip first-party list prices.
 var canonicalProviders = []string{"google", "anthropic", "openai"}
 
 // effortSuffixes are trailing reasoning-effort tags stripped during fallback
@@ -63,10 +66,11 @@ type Options struct {
 // Catalog holds an in-memory pricing table refreshed from a remote JSON URL.
 // Lookups are lock-free; refreshes keep the previous table on any failure.
 type Catalog struct {
-	url     string
-	refresh time.Duration
-	client  *http.Client
-	logger  *slog.Logger
+	url      string
+	refresh  time.Duration
+	client   *http.Client
+	logger   *slog.Logger
+	maxBytes int64
 
 	table atomic.Pointer[map[string]Rates]
 
@@ -84,7 +88,10 @@ func NewCatalog(opts Options) *Catalog {
 
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: fetchTimeout}
+		client = &http.Client{
+			Timeout:       fetchTimeout,
+			CheckRedirect: checkRedirect,
+		}
 	}
 
 	logger := opts.Logger
@@ -93,11 +100,24 @@ func NewCatalog(opts Options) *Catalog {
 	}
 
 	return &Catalog{
-		url:     opts.URL,
-		refresh: refresh,
-		client:  client,
-		logger:  logger,
+		url:      opts.URL,
+		refresh:  refresh,
+		client:   client,
+		logger:   logger,
+		maxBytes: maxBodyBytes,
 	}
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+
+	if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") {
+		return errors.New("refusing redirect downgrade from https to http")
+	}
+
+	return nil
 }
 
 // Lookup returns the pricing rates for model, trying exact match, effort
@@ -142,30 +162,23 @@ func lookupCandidate(table map[string]Rates, name string) (Rates, bool) {
 
 func stripEffortSuffix(name string) (string, bool) {
 	for _, suffix := range effortSuffixes {
-		if strings.HasSuffix(name, suffix) {
-			base := strings.TrimSuffix(name, suffix)
-			if base != "" {
-				return base, true
-			}
+		if trimmed, ok := strings.CutSuffix(name, suffix); ok && trimmed != "" {
+			return trimmed, true
 		}
 	}
 
 	return "", false
 }
 
-// RefreshOnce fetches the remote catalog and replaces the in-memory table on
-// success. A 304 Not Modified leaves the existing table unchanged and returns
-// nil. Any fetch or parse error leaves the existing table unchanged.
+// RefreshOnce fetches the pricing catalog once, sending If-None-Match when an
+// ETag is cached. On any error or non-200/304 status the previous table is kept.
 func (c *Catalog) RefreshOnce(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	reqCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, c.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return fmt.Errorf("create pricing request: %w", err)
+		return fmt.Errorf("build pricing catalog request: %w", err)
 	}
 
 	if c.etag != "" {
@@ -176,6 +189,7 @@ func (c *Catalog) RefreshOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fetch pricing catalog: %w", err)
 	}
+
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotModified {
@@ -190,18 +204,21 @@ func (c *Catalog) RefreshOnce(ctx context.Context) error {
 		return fmt.Errorf("fetch pricing catalog: unexpected status %d", resp.StatusCode)
 	}
 
-	limited := io.LimitReader(resp.Body, maxBodyBytes+1)
+	limit := c.maxBytes
+	if limit <= 0 {
+		limit = maxBodyBytes
+	}
 
-	body, err := io.ReadAll(limited)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return fmt.Errorf("read pricing catalog: %w", err)
 	}
 
-	if len(body) > maxBodyBytes {
-		return fmt.Errorf("pricing catalog exceeded %d bytes", maxBodyBytes)
+	if int64(len(body)) > limit {
+		return fmt.Errorf("pricing catalog exceeded %d bytes", limit)
 	}
 
-	next, err := parseModelsDevBytes(body)
+	next, err := parseModelsDevBytes(body, c.logger)
 	if err != nil {
 		return err
 	}
@@ -218,16 +235,29 @@ func (c *Catalog) RefreshOnce(ctx context.Context) error {
 }
 
 // Start fetches the catalog immediately in a background goroutine and
-// refreshes it periodically until ctx is canceled.
-func (c *Catalog) Start(ctx context.Context) {
-	go c.run(ctx)
+// refreshes it periodically until ctx is canceled. The returned channel is
+// closed when the goroutine exits.
+func (c *Catalog) Start(ctx context.Context) <-chan struct{} {
+	if strings.HasPrefix(strings.ToLower(c.url), "http://") {
+		c.logger.Warn("model pricing catalog URL uses plaintext HTTP")
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		c.run(ctx)
+	}()
+
+	return done
 }
 
 func (c *Catalog) run(ctx context.Context) {
 	backoff := initialRetryDelay
 
 	for {
-		wait := c.refresh
+		var wait time.Duration
 
 		err := c.RefreshOnce(ctx)
 		if err != nil {
@@ -235,14 +265,13 @@ func (c *Catalog) run(ctx context.Context) {
 				return
 			}
 
-			if c.table.Load() == nil {
-				wait = min(backoff, c.refresh)
-				backoff = min(backoff*2, c.refresh)
-			}
+			wait = min(backoff, c.refresh)
+			backoff = min(backoff*2, c.refresh)
 
 			c.logger.Warn("failed to refresh model pricing catalog", "error", err, "retryIn", wait)
 		} else {
 			backoff = initialRetryDelay
+			wait = nextWallClockWait(time.Now(), c.refresh)
 		}
 
 		timer := time.NewTimer(wait)
@@ -254,6 +283,22 @@ func (c *Catalog) run(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
+}
+
+func nextWallClockWait(now time.Time, refresh time.Duration) time.Duration {
+	if refresh <= 0 {
+		refresh = DefaultRefresh
+	}
+
+	next := now.UTC().Truncate(refresh).Add(refresh)
+	wait := next.Sub(now.UTC())
+	jitterCap := min(maxRefreshJitter, refresh/4)
+
+	if jitterCap > 0 {
+		wait += rand.N(jitterCap) //nolint:gosec // Non-cryptographic jitter spreads replica refresh load.
+	}
+
+	return wait
 }
 
 type modelsDevProvider struct {
@@ -273,29 +318,32 @@ type modelsDevCost struct {
 
 var errEmptyCatalog = errors.New("pricing catalog contained no valid model rates")
 
-func parseModelsDevBytes(data []byte) (map[string]Rates, error) {
-	var raw map[string]modelsDevProvider
+func parseModelsDevBytes(data []byte, logger *slog.Logger) (map[string]Rates, error) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("decode pricing catalog: %w", err)
 	}
 
 	result := make(map[string]Rates)
-	seen := make(map[string]bool, len(canonicalProviders))
 
 	for _, provider := range canonicalProviders {
-		seen[provider] = true
-		if entry, ok := raw[provider]; ok {
-			mergeProvider(result, entry.Models)
-		}
-	}
-
-	otherProviders := slices.Sorted(maps.Keys(raw))
-	for _, provider := range otherProviders {
-		if seen[provider] {
+		payload, ok := raw[provider]
+		if !ok {
 			continue
 		}
 
-		mergeProvider(result, raw[provider].Models)
+		var entry modelsDevProvider
+		if err := json.Unmarshal(payload, &entry); err != nil {
+			logger.Warn("skipping malformed pricing provider", "provider", provider, "error", err)
+
+			continue
+		}
+
+		mergeProvider(result, entry.Models)
 	}
 
 	if len(result) == 0 {

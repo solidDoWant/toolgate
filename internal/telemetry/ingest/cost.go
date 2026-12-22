@@ -1,6 +1,9 @@
 package ingest
 
 import (
+	"log/slog"
+	"math"
+
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
@@ -10,35 +13,42 @@ import (
 
 const tokensPerMillion = 1e6
 
+type costGroupKey struct {
+	pointKey
+	temporality pmetric.AggregationTemporality
+}
+
 type costGroup struct {
-	attributes pcommon.Map
-	start      pcommon.Timestamp
-	end        pcommon.Timestamp
-	model      string
-	usd        float64
+	attributes  pcommon.Map
+	temporality pmetric.AggregationTemporality
+	start       pcommon.Timestamp
+	end         pcommon.Timestamp
+	usd         float64
 }
 
 // deriveAntigravityCost computes antigravity.cost.usage (USD) from any
-// antigravity.token.usage Sum metric in scope using lookup. If the scope
-// already carries antigravity.cost.usage, nothing is added.
-func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
+// antigravity.token.usage Sum metric in scope using lookup. Any incoming
+// antigravity.cost.usage metric is removed first so the gateway is the single
+// source of truth when pricing is enabled.
+func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup, logger *slog.Logger) {
 	if lookup == nil {
 		return
 	}
 
-	metrics := scope.Metrics()
-
-	for idx := range metrics.Len() {
-		if metrics.At(idx).Name() == antigravitymetric.CostName {
-			return
-		}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
 	}
 
+	metrics := scope.Metrics()
+	metrics.RemoveIf(func(metric pmetric.Metric) bool {
+		return metric.Name() == antigravitymetric.CostName
+	})
+
 	var (
-		groups      []*costGroup
-		byKey       = map[pointKey]*costGroup{}
-		temporality pmetric.AggregationTemporality
-		haveSource  bool
+		groups        []*costGroup
+		byKey         = map[costGroupKey]*costGroup{}
+		temporalities []pmetric.AggregationTemporality
+		seenTemp      = map[pmetric.AggregationTemporality]bool{}
 	)
 
 	for idx := range metrics.Len() {
@@ -48,9 +58,10 @@ func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
 		}
 
 		sum := metric.Sum()
-		if !haveSource {
-			temporality = sum.AggregationTemporality()
-			haveSource = true
+
+		temporality := sum.AggregationTemporality()
+		if temporality != pmetric.AggregationTemporalityCumulative && temporality != pmetric.AggregationTemporalityDelta {
+			continue
 		}
 
 		points := sum.DataPoints()
@@ -58,7 +69,7 @@ func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
 			point := points.At(pIdx)
 
 			tokens := numberAsDouble(point)
-			if tokens <= 0 {
+			if math.IsNaN(tokens) || math.IsInf(tokens, 0) || tokens <= 0 {
 				continue
 			}
 
@@ -78,11 +89,13 @@ func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
 
 			rates, found := lookup.Lookup(model)
 			if !found {
+				logger.Debug("no pricing rate for Antigravity model", "model", model)
+
 				continue
 			}
 
 			cost := tokenCostUSD(typeVal.Str(), tokens, rates)
-			if cost <= 0 {
+			if math.IsNaN(cost) || math.IsInf(cost, 0) || cost <= 0 {
 				continue
 			}
 
@@ -90,18 +103,26 @@ func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
 			attrs.CopyTo(groupAttrs)
 			groupAttrs.Remove(antigravitymetric.AttributeType)
 
-			key := keyOf(groupAttrs, point.StartTimestamp(), point.Timestamp())
+			key := costGroupKey{
+				pointKey:    keyOf(groupAttrs, point.StartTimestamp(), point.Timestamp()),
+				temporality: temporality,
+			}
 
 			group, exists := byKey[key]
 			if !exists {
 				group = &costGroup{
-					attributes: groupAttrs,
-					start:      point.StartTimestamp(),
-					end:        point.Timestamp(),
-					model:      model,
+					attributes:  groupAttrs,
+					temporality: temporality,
+					start:       point.StartTimestamp(),
+					end:         point.Timestamp(),
 				}
 				byKey[key] = group
 				groups = append(groups, group)
+
+				if !seenTemp[temporality] {
+					seenTemp[temporality] = true
+					temporalities = append(temporalities, temporality)
+				}
 			}
 
 			group.usd += cost
@@ -112,24 +133,26 @@ func deriveAntigravityCost(scope pmetric.ScopeMetrics, lookup pricing.Lookup) {
 		return
 	}
 
-	derived := metrics.AppendEmpty()
-	derived.SetName(antigravitymetric.CostName)
-	derived.SetUnit(antigravitymetric.CostUnit)
+	for _, temporality := range temporalities {
+		derived := metrics.AppendEmpty()
+		derived.SetName(antigravitymetric.CostName)
+		derived.SetUnit(antigravitymetric.CostUnit)
 
-	sum := derived.SetEmptySum()
-	sum.SetIsMonotonic(true)
-	sum.SetAggregationTemporality(temporality)
+		sum := derived.SetEmptySum()
+		sum.SetIsMonotonic(true)
+		sum.SetAggregationTemporality(temporality)
 
-	for _, group := range groups {
-		if group.usd <= 0 {
-			continue
+		for _, group := range groups {
+			if group.temporality != temporality || math.IsNaN(group.usd) || math.IsInf(group.usd, 0) || group.usd <= 0 {
+				continue
+			}
+
+			point := sum.DataPoints().AppendEmpty()
+			point.SetStartTimestamp(group.start)
+			point.SetTimestamp(group.end)
+			point.SetDoubleValue(group.usd)
+			group.attributes.CopyTo(point.Attributes())
 		}
-
-		point := sum.DataPoints().AppendEmpty()
-		point.SetStartTimestamp(group.start)
-		point.SetTimestamp(group.end)
-		point.SetDoubleValue(group.usd)
-		group.attributes.CopyTo(point.Attributes())
 	}
 }
 
@@ -156,5 +179,5 @@ func tokenCostUSD(tokenType string, tokens float64, rates pricing.Rates) float64
 		return 0
 	}
 
-	return tokens * perMillion / tokensPerMillion
+	return (tokens / tokensPerMillion) * perMillion
 }

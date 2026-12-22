@@ -310,7 +310,7 @@
     {
       "id": 14,
       "type": "stat",
-      "title": "Estimated cost (Claude Code)",
+      "title": "Estimated cost",
       "description": "Over the time range of the dashboard. Estimated cost at API list prices, in US dollars (not a bill). Claude Code reports its own estimate; Antigravity cost is estimated by the gateway when telemetry.modelPricingURL is configured.",
       "datasource": {
         "type": "prometheus",
@@ -357,7 +357,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Estimated cost per day (Claude Code)",
+      "title": "Estimated cost per day",
       "description": "One bar per day. Estimated cost at API list prices, in US dollars (not a bill). Claude Code reports its own estimate; Antigravity cost is estimated by the gateway when telemetry.modelPricingURL is configured. On ranges shorter than a day, read the Estimated cost panel instead.",
       "datasource": {
         "type": "prometheus",
@@ -484,7 +484,7 @@
     {
       "id": 8,
       "type": "table",
-      "title": "Top users by estimated cost (Claude Code)",
+      "title": "Top users by estimated cost",
       "description": "Estimated cost at API list prices, in US dollars (not a bill). Claude Code reports its own estimate; Antigravity cost is estimated by the gateway when telemetry.modelPricingURL is configured.",
       "datasource": {
         "type": "prometheus",
@@ -610,7 +610,7 @@
     {
       "id": 10,
       "type": "table",
-      "title": "Top workspaces by estimated cost (Claude Code)",
+      "title": "Top workspaces by estimated cost",
       "description": "Estimated cost at API list prices, in US dollars (not a bill). Claude Code reports its own estimate; Antigravity cost is estimated by the gateway when telemetry.modelPricingURL is configured.",
       "datasource": {
         "type": "prometheus",
@@ -759,7 +759,7 @@
     {
       "id": 13,
       "type": "table",
-      "title": "Sessions by estimated cost (Claude Code)",
+      "title": "Sessions by estimated cost",
       "description": "Cost per session over the time range, with the session's title and user. Claude Code reports its own estimate; Antigravity cost is estimated by the gateway when telemetry.modelPricingURL is configured. Titles need the gateway setting telemetry.allowContent. Empty when the metrics keep no session.id (telemetry.dropSessionIdFromMetrics): then use the logs.",
       "datasource": {
         "type": "prometheus",

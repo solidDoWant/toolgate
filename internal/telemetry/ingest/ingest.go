@@ -346,7 +346,7 @@ func (i *Ingest) serve(writer http.ResponseWriter, request *http.Request, signal
 		return
 	}
 
-	stamp(stamper{identity: identity, allowContent: i.allowContent, dropSessionID: i.dropSession, pricing: i.pricing})
+	stamp(stamper{identity: identity, allowContent: i.allowContent, dropSessionID: i.dropSession, pricing: i.pricing, logger: i.logger})
 
 	if signal.name == SignalLogs && endpoint == StdoutOutput {
 		i.writeLogs(writer, signal, export.(plogotlp.ExportRequest), json)

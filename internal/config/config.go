@@ -25,8 +25,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solidDoWant/toolgate/internal/telemetry/pricing"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -831,9 +829,15 @@ func Default() Config {
 		ToolSearchEmbeddingsTimeout: Duration(2 * time.Second),
 
 		ToolSearchEmbeddingsScaleToZeroIdleTimeout: Duration(15 * time.Minute),
-		TelemetryModelPricingRefresh:               Duration(pricing.DefaultRefresh),
+		TelemetryModelPricingRefresh:               Duration(defaultModelPricingRefresh),
 	}
 }
+
+// Model pricing refresh bounds.
+const (
+	defaultModelPricingRefresh = 24 * time.Hour
+	minModelPricingRefresh     = 5 * time.Minute
+)
 
 // Audience limits.
 const (
@@ -1345,12 +1349,12 @@ func (c Config) Validate() []error {
 	if c.TelemetryModelPricingURL != "" {
 		pricingURL, err := url.Parse(c.TelemetryModelPricingURL)
 		if err != nil || (pricingURL.Scheme != "http" && pricingURL.Scheme != "https") || pricingURL.Host == "" {
-			problems = append(problems, fmt.Errorf("telemetry.modelPricingURL: %q is not an http or https URL", c.TelemetryModelPricingURL))
+			problems = append(problems, errors.New("telemetry.modelPricingURL: must be an http or https URL with a host"))
 		}
 	}
 
-	if c.TelemetryModelPricingRefresh < Duration(pricing.MinRefresh) {
-		problems = append(problems, errors.New("telemetry.modelPricingRefresh: must be at least 5m"))
+	if c.TelemetryModelPricingRefresh < Duration(minModelPricingRefresh) {
+		problems = append(problems, fmt.Errorf("telemetry.modelPricingRefresh: must be at least %s", minModelPricingRefresh))
 	}
 
 	if c.AuditPayloads && c.AuditS3Bucket == "" {
