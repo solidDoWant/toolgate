@@ -219,8 +219,9 @@ func (f *mcpFixture) connect(t *testing.T, client user) *mcp.ClientSession {
 
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	transport := &mcp.StreamableClientTransport{
-		Endpoint:   f.server.URL,
-		HTTPClient: &http.Client{Transport: headerTransport{header: f.headers(t, client)}},
+		Endpoint:     f.server.URL,
+		HTTPClient:   &http.Client{Transport: headerTransport{header: f.headers(t, client)}},
+		MaxEventSize: gateway.MaxResultBytes + 1<<20,
 	}
 
 	session, err := mcpClient.Connect(t.Context(), transport, nil)

@@ -92,8 +92,9 @@ func connectObservedThrough(t *testing.T, endpoint string, roundTripper http.Rou
 		},
 	})
 	transport := &mcp.StreamableClientTransport{
-		Endpoint:   endpoint,
-		HTTPClient: &http.Client{Transport: roundTripper},
+		Endpoint:     endpoint,
+		HTTPClient:   &http.Client{Transport: roundTripper},
+		MaxEventSize: gateway.MaxResultBytes + 1<<20,
 	}
 
 	session, err := mcpClient.Connect(t.Context(), transport, nil)

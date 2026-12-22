@@ -28,6 +28,10 @@ const (
 
 	// maxToolListPages bounds pagination when syncing tools from the gateway.
 	maxToolListPages = 100
+
+	// maxUpstreamEventSize caps a single SSE event from the gateway at the
+	// 16 MiB tool result limit plus 1 MiB for JSON-RPC and SSE framing.
+	maxUpstreamEventSize = 17 << 20
 )
 
 // Options configures a stdio-to-Streamable-HTTP MCP bridge.
@@ -268,8 +272,9 @@ func (b *Bridge) ensureUpstream(ctx context.Context, downstream *mcp.ServerSessi
 	}
 
 	upstream, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint:   b.options.Endpoint,
-		HTTPClient: httpClient,
+		Endpoint:     b.options.Endpoint,
+		HTTPClient:   httpClient,
+		MaxEventSize: maxUpstreamEventSize,
 	}, &mcp.ClientSessionOptions{
 		ProtocolVersion: protocolVersion,
 	})
