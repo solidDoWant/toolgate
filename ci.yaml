@@ -121,6 +121,7 @@ release:
   # The chart's `common` dependency is vendored into charts/ first, for
   # `helm package`.
   build: ./scripts/chart-deps.sh && make build-images VERSION="$RELEASE_VERSION" PUSH_ALL=true
+  assets: ./scripts/ci/build-release-assets.sh "$RELEASE_VERSION" "$RELEASE_ASSETS"
   images:
     - ghcr.io/soliddowant/toolgate
   charts:

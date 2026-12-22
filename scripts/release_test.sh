@@ -160,6 +160,12 @@ if run_release VERSION=0.0.3 PUSH_ALL=true >"$work/old.log" 2>&1; then
 fi
 grep -qF "tag 0.0.3 already exists" "$work/old.log" || fail "the refusal does not name tag 0.0.3: $(cat "$work/old.log")"
 
+echo "== ci.yaml configures release.assets for the Tekton release run"
+# shellcheck disable=SC2016 # Match literal variable names in ci.yaml.
+if ! grep -qxF '  assets: ./scripts/ci/build-release-assets.sh "$RELEASE_VERSION" "$RELEASE_ASSETS"' "$source_dir/ci.yaml"; then
+	fail "ci.yaml release.assets does not invoke build-release-assets.sh with RELEASE_VERSION and RELEASE_ASSETS"
+fi
+
 if ((failures > 0)); then
 	echo "release_test: $failures failure(s)" >&2
 	exit 1
