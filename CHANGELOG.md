@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.5.0
+
+toolgate is a gateway that you run yourself, between AI coding clients and MCP servers. An MCP server gives the client tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This minor release adds support for Google Antigravity alongside Claude Code. It adds settings profiles for each client, Antigravity token usage and session titles, a usage dashboard for both clients, and support for several installs in one cluster. It also upgrades Go to 1.27.5 and updates dependencies.
+
+To install toolgate:
+
+- Admins install the Helm chart `oci://ghcr.io/soliddowant/charts/toolgate`, version `0.5.0`. The chart runs the image `ghcr.io/soliddowant/toolgate:0.5.0`. Follow `docs/admin/quick-start.md`.
+- Users open the Quick setup page of the web UI (`/ui/setup`) and run the command that it shows, for example `curl -fsSL https://toolgate.example.com/install.sh | sh`. The script installs the `toolgate` command, the Claude Code plugin when `claude` is present, and the Antigravity plugin when `agy` is present. You can also download the `toolgate` command from the files of this release, put it on your `PATH`, and install the Claude Code plugin with `claude plugin marketplace add solidDoWant/toolgate` and `claude plugin install toolgate@toolgate`, or the Antigravity plugin with `agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin`. Follow `docs/user/README.md`.
+
+### Upgrade notes for admins
+
+- Release tags now start with `v` (for example `v0.5.0`). Update any script or Dockerfile that downloads CLI binaries from GitHub releases (`releases/download/v0.5.0/...`). The Helm chart and container image versions do not have a `v` prefix (`0.5.0`). ([#792](https://github.com/solidDoWant/toolgate/pull/792))
+- You can now run several toolgate installs in one cluster. The gateway labels each Kubernetes object that it creates with `toolgate.soliddowant.dev/install`, and sweep and cleanup only touch objects with its own label. After you upgrade, the gateway does not remove old unlabeled leftover objects automatically. Check for leftover objects if needed and delete them by hand. ([#836](https://github.com/solidDoWant/toolgate/pull/836))
+- Existing `SettingsProfile` objects continue to target Claude Code by default. You can now add per-client settings for Antigravity or both clients. The Grafana usage dashboard now covers both Claude Code and Antigravity, and its title changed from `toolgate / Claude Code usage` to `toolgate / Usage`. ([#941](https://github.com/solidDoWant/toolgate/pull/941), [#943](https://github.com/solidDoWant/toolgate/pull/943), [#944](https://github.com/solidDoWant/toolgate/pull/944))
+
+### Google Antigravity support
+
+- Added `toolgate mcp` (a stdio-to-HTTP bridge) and `toolgate hook session-start --client antigravity` so Google Antigravity can connect to toolgate. ([#940](https://github.com/solidDoWant/toolgate/pull/940))
+- Added the Antigravity plugin manifest, packaging, and installer support in `install.sh` and `/ui/setup`, plus setup instructions in the Coder workspaces guide. ([#942](https://github.com/solidDoWant/toolgate/pull/942), [#945](https://github.com/solidDoWant/toolgate/pull/945))
+
+### Settings profiles
+
+- `SettingsProfile` now supports targeting Claude Code, Antigravity, or both clients with client-specific settings. ([#943](https://github.com/solidDoWant/toolgate/pull/943))
+
+### Telemetry and dashboards
+
+- Added GenAI content stripping and a local Antigravity OTLP proxy in the CLI. ([#941](https://github.com/solidDoWant/toolgate/pull/941))
+- Added Antigravity token usage ingestion and session title reporting via the Stop hook, and updated the usage dashboard title to `toolgate / Usage`. ([#944](https://github.com/solidDoWant/toolgate/pull/944), [#947](https://github.com/solidDoWant/toolgate/pull/947))
+
+### Web UI
+
+- The sessions and workspaces pages now work cleanly across both Claude Code and Antigravity. ([#939](https://github.com/solidDoWant/toolgate/pull/939))
+
+### Fixes
+
+- Recorded `previousWorkspace` when an ended session restarts in a different workspace. ([#795](https://github.com/solidDoWant/toolgate/pull/795))
+- Exempted Pods from the `Ready=False` hold rule in the runtime. ([#881](https://github.com/solidDoWant/toolgate/pull/881))
+- Gave adopted upstream copies their own request IDs. ([#909](https://github.com/solidDoWant/toolgate/pull/909))
+- Fixed `install.sh` and `/ui/setup` download URLs to include the `v` prefix on GitHub release tags.
+- Upgraded Go to 1.27.5 to fix standard library vulnerabilities and updated Go modules, container images, and the `common` Helm chart. ([#921](https://github.com/solidDoWant/toolgate/pull/921), [#923](https://github.com/solidDoWant/toolgate/pull/923), [#925](https://github.com/solidDoWant/toolgate/pull/925), [#926](https://github.com/solidDoWant/toolgate/pull/926), [#948](https://github.com/solidDoWant/toolgate/pull/948), [#949](https://github.com/solidDoWant/toolgate/pull/949), [#950](https://github.com/solidDoWant/toolgate/pull/950))
+
+Internal work: shared Tekton CI and release pipelines, Antigravity integration spike docs, optional `agy` worker backend support, and CI validation of the Antigravity plugin. ([#792](https://github.com/solidDoWant/toolgate/pull/792), [#937](https://github.com/solidDoWant/toolgate/pull/937), [#938](https://github.com/solidDoWant/toolgate/pull/938), [#946](https://github.com/solidDoWant/toolgate/pull/946))
+
+### Known issues
+
+- None.
+
 ## 0.4.15
 
 toolgate is a gateway that you run yourself, between Claude Code and MCP servers. An MCP server gives Claude tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This patch release lets a running Claude Code session move to a new workspace when it reconnects. A workspace is the set of servers and access that toolgate gives to one project. The release also fixes the client when its workspace key is missing, the copy button of the web UI, and the messages of `toolgate workspace register` and `toolgate configure`.
