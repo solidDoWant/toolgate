@@ -406,10 +406,16 @@ type Config struct {
 	// Empty means no key.
 	ToolSearchEmbeddingsAPIKeyFile string `json:"toolSearchEmbeddingsAPIKeyFile" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_API_KEY_FILE"`
 
-	// How long one request to the embeddings endpoint may take. Write it as a
-	// Go duration, such as `2s`. It must be from 100 milliseconds to 30
-	// seconds. A search that runs out of time uses words only.
+	// How long one search query request to the embeddings endpoint may take.
+	// Write it as a Go duration, such as `2s`. It must be from 100 milliseconds
+	// to 30 seconds. A search that runs out of time uses words only.
 	ToolSearchEmbeddingsTimeout Duration `json:"toolSearchEmbeddingsTimeout" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_TIMEOUT"`
+
+	// How long one background request that embeds tool descriptions may take.
+	// Write it as a Go duration, such as `30s`. It must be from 100
+	// milliseconds to 5 minutes. Background embedding sends larger batches than
+	// an interactive search query, so it uses a longer limit.
+	ToolSearchEmbeddingsDocumentTimeout Duration `json:"toolSearchEmbeddingsDocumentTimeout" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_DOCUMENT_TIMEOUT"`
 
 	// The name of the Deployment of the bundled embeddings server, in the
 	// gateway's own namespace. If it is set, the gateway scales that
@@ -813,7 +819,8 @@ func Default() Config {
 		PersistentVolumesLimitPerUser:    "10Gi",
 		WorkspaceKeysPrefix:              "registered",
 
-		ToolSearchEmbeddingsTimeout: Duration(2 * time.Second),
+		ToolSearchEmbeddingsTimeout:         Duration(2 * time.Second),
+		ToolSearchEmbeddingsDocumentTimeout: Duration(30 * time.Second),
 
 		ToolSearchEmbeddingsScaleToZeroIdleTimeout: Duration(15 * time.Minute),
 	}
@@ -1479,6 +1486,10 @@ func (c Config) validateToolSearchEmbeddings() []error {
 
 	if c.ToolSearchEmbeddingsTimeout < Duration(100*time.Millisecond) || c.ToolSearchEmbeddingsTimeout > Duration(30*time.Second) {
 		problems = append(problems, errors.New("toolSearchEmbeddingsTimeout: must be from 100ms to 30s"))
+	}
+
+	if c.ToolSearchEmbeddingsDocumentTimeout < Duration(100*time.Millisecond) || c.ToolSearchEmbeddingsDocumentTimeout > Duration(5*time.Minute) {
+		problems = append(problems, errors.New("toolSearchEmbeddingsDocumentTimeout: must be from 100ms to 5m"))
 	}
 
 	return problems
