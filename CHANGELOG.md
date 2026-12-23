@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.2
+
+toolgate is a gateway that you run yourself, between AI coding clients and MCP servers. An MCP server gives the client tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This patch release shows the titles of Claude Code sessions in the usage dashboard again.
+
+To install toolgate:
+
+- Admins install the Helm chart `oci://ghcr.io/soliddowant/charts/toolgate`, version `0.5.2`. The chart runs the image `ghcr.io/soliddowant/toolgate:0.5.2`. Follow `docs/admin/quick-start.md`.
+- Users open the Quick setup page of the web UI (`/ui/setup`) and run the command that it shows, for example `curl -fsSL https://toolgate.example.com/install.sh | sh`. The script installs the `toolgate` command, the Claude Code plugin when `claude` is present, and the Antigravity plugin when `agy` is present. You can also download the `toolgate` command from the files of this release, put it on your `PATH`, and install the Claude Code plugin with `claude plugin marketplace add solidDoWant/toolgate` and `claude plugin install toolgate@toolgate`, or the Antigravity plugin with `agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin`. Follow `docs/user/README.md`.
+
+### Upgrade notes for users
+
+- Update the `toolgate` command on each computer that runs Claude Code. The `toolgate` command sends the titles, so an update of only the gateway does not bring them back. A session without a title gets one after its next response. ([#967](https://github.com/solidDoWant/toolgate/pull/967))
+
+### Fixes
+
+- The usage dashboard shows the titles of Claude Code sessions again. Claude Code 2.1.128 and later does not give its `OTEL_*` variables to hooks. The hook of the plugin read one of these variables, so it never sent a title. ([#967](https://github.com/solidDoWant/toolgate/pull/967))
+- In the sessions tables of the usage dashboard, the title of a session without a title is now blank. Before, it showed a message about `telemetry.dropSessionIdFromMetrics`. ([#967](https://github.com/solidDoWant/toolgate/pull/967))
+
+### Known issues
+
+- None.
+
 ## 0.5.1
 
 toolgate is a gateway that you run yourself, between AI coding clients and MCP servers. An MCP server gives the client tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This patch release can estimate the cost of Google Antigravity sessions, repairs the usage dashboard, and makes tool search work with long tool descriptions.
