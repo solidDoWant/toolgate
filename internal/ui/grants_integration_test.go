@@ -346,10 +346,16 @@ func TestGrantNeedsAFreshSignIn(t *testing.T) {
 	assert.Empty(t, env.grantsOf(t, user.Subject), "no grant before the fresh sign-in")
 
 	// The fresh sign-in returns to the filled form, which now creates the
-	// grant.
+	// grant. Wait for the document to finish loading and read the field in
+	// one JS evaluation so a transient DOM update cannot invalidate a node ID.
 	require.NoError(t, chromedp.Do(ctx, toolgatetest.SignInToOIDC(user), chromedp.WaitVisible(createButton)))
+	require.Eventually(t, func() bool {
+		loaded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.readyState === "complete"`))
 
-	server, err := chromedp.Run(ctx, chromedp.Value(chromedp.CSS(`#grant-form select[name="server"]`)))
+		return err == nil && loaded
+	}, time.Minute, 50*time.Millisecond)
+
+	server, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('#grant-form select[name="server"]').value`))
 	require.NoError(t, err)
 	assert.Equal(t, "optin-server", server)
 
