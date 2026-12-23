@@ -137,6 +137,19 @@ type Config struct {
 	// content. The gateway then sends that content to the backend.
 	TelemetryAllowContent bool `json:"telemetry.allowContent" env:"TOOLGATE_TELEMETRY_ALLOW_CONTENT"`
 
+	// The URL of a models.dev-compatible JSON pricing catalog (such as
+	// `https://models.dev/api.json`) used to derive `antigravity.cost.usage`
+	// (USD) from `antigravity.token.usage`. Empty disables cost estimation.
+	// It must be an `http://` or `https://` URL with a host. The chart sets
+	// it from `config.modelPricingURL`.
+	TelemetryModelPricingURL string `json:"telemetry.modelPricingURL" env:"TOOLGATE_TELEMETRY_MODEL_PRICING_URL"`
+
+	// How often the gateway refreshes the pricing catalog from
+	// `telemetry.modelPricingURL`. Write it as a Go duration, such as `24h`.
+	// It must be at least `5m`. The chart sets it from
+	// `config.modelPricingRefresh`.
+	TelemetryModelPricingRefresh Duration `json:"telemetry.modelPricingRefresh" env:"TOOLGATE_TELEMETRY_MODEL_PRICING_REFRESH"`
+
 	// The issuer URL of the OIDC identity provider (IdP) that users sign in
 	// with, such as `https://idp.example.com/realms/main`. Required. The
 	// gateway reads the IdP's discovery document and signing keys from it,
@@ -406,10 +419,16 @@ type Config struct {
 	// Empty means no key.
 	ToolSearchEmbeddingsAPIKeyFile string `json:"toolSearchEmbeddingsAPIKeyFile" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_API_KEY_FILE"`
 
-	// How long one request to the embeddings endpoint may take. Write it as a
-	// Go duration, such as `2s`. It must be from 100 milliseconds to 30
-	// seconds. A search that runs out of time uses words only.
+	// How long one search query request to the embeddings endpoint may take.
+	// Write it as a Go duration, such as `2s`. It must be from 100 milliseconds
+	// to 30 seconds. A search that runs out of time uses words only.
 	ToolSearchEmbeddingsTimeout Duration `json:"toolSearchEmbeddingsTimeout" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_TIMEOUT"`
+
+	// How long one background request that embeds tool descriptions may take.
+	// Write it as a Go duration, such as `30s`. It must be from 100
+	// milliseconds to 5 minutes. Background embedding sends larger batches than
+	// an interactive search query, so it uses a longer limit.
+	ToolSearchEmbeddingsDocumentTimeout Duration `json:"toolSearchEmbeddingsDocumentTimeout" env:"TOOLGATE_TOOL_SEARCH_EMBEDDINGS_DOCUMENT_TIMEOUT"`
 
 	// The name of the Deployment of the bundled embeddings server, in the
 	// gateway's own namespace. If it is set, the gateway scales that
@@ -813,11 +832,19 @@ func Default() Config {
 		PersistentVolumesLimitPerUser:    "10Gi",
 		WorkspaceKeysPrefix:              "registered",
 
-		ToolSearchEmbeddingsTimeout: Duration(2 * time.Second),
+		ToolSearchEmbeddingsTimeout:         Duration(2 * time.Second),
+		ToolSearchEmbeddingsDocumentTimeout: Duration(30 * time.Second),
 
 		ToolSearchEmbeddingsScaleToZeroIdleTimeout: Duration(15 * time.Minute),
+		TelemetryModelPricingRefresh:               Duration(defaultModelPricingRefresh),
 	}
 }
+
+// Model pricing refresh bounds.
+const (
+	defaultModelPricingRefresh = 24 * time.Hour
+	minModelPricingRefresh     = 5 * time.Minute
+)
 
 // Audience limits.
 const (
@@ -1326,6 +1353,17 @@ func (c Config) Validate() []error {
 	problems = append(problems, c.validateWorkspaceAttestation()...)
 	problems = append(problems, c.validateWorkspaceKeys()...)
 
+	if c.TelemetryModelPricingURL != "" {
+		pricingURL, err := url.Parse(c.TelemetryModelPricingURL)
+		if err != nil || (pricingURL.Scheme != "http" && pricingURL.Scheme != "https") || pricingURL.Host == "" {
+			problems = append(problems, errors.New("telemetry.modelPricingURL: must be an http or https URL with a host"))
+		}
+	}
+
+	if c.TelemetryModelPricingRefresh < Duration(minModelPricingRefresh) {
+		problems = append(problems, fmt.Errorf("telemetry.modelPricingRefresh: must be at least %s", minModelPricingRefresh))
+	}
+
 	if c.AuditPayloads && c.AuditS3Bucket == "" {
 		problems = append(problems, errors.New("auditS3Bucket: required when auditPayloads is true"))
 	}
@@ -1479,6 +1517,10 @@ func (c Config) validateToolSearchEmbeddings() []error {
 
 	if c.ToolSearchEmbeddingsTimeout < Duration(100*time.Millisecond) || c.ToolSearchEmbeddingsTimeout > Duration(30*time.Second) {
 		problems = append(problems, errors.New("toolSearchEmbeddingsTimeout: must be from 100ms to 30s"))
+	}
+
+	if c.ToolSearchEmbeddingsDocumentTimeout < Duration(100*time.Millisecond) || c.ToolSearchEmbeddingsDocumentTimeout > Duration(5*time.Minute) {
+		problems = append(problems, errors.New("toolSearchEmbeddingsDocumentTimeout: must be from 100ms to 5m"))
 	}
 
 	return problems

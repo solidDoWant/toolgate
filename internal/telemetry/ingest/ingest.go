@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/solidDoWant/toolgate/internal/auth"
+	"github.com/solidDoWant/toolgate/internal/telemetry/pricing"
 )
 
 // Limits and timeouts.
@@ -131,6 +132,8 @@ type Options struct {
 	Stdout io.Writer
 	// BodyTimeout overrides BodyTimeout. Zero uses the default.
 	BodyTimeout time.Duration
+	// Pricing resolves USD token rates for deriving antigravity.cost.usage.
+	Pricing pricing.Lookup
 }
 
 // Ingest serves the OTLP routes. Create it with New.
@@ -138,6 +141,7 @@ type Ingest struct {
 	endpoints    map[string]string
 	dropSession  bool
 	allowContent bool
+	pricing      pricing.Lookup
 	logger       *slog.Logger
 	client       *http.Client
 	slots        chan struct{}
@@ -197,6 +201,7 @@ func New(options Options) *Ingest {
 		endpoints:    endpoints,
 		dropSession:  options.DropSessionIDFromMetrics,
 		allowContent: options.AllowContent,
+		pricing:      options.Pricing,
 		logger:       logger,
 		client:       client,
 		slots:        make(chan struct{}, MaxConcurrent),
@@ -341,7 +346,7 @@ func (i *Ingest) serve(writer http.ResponseWriter, request *http.Request, signal
 		return
 	}
 
-	stamp(stamper{identity: identity, allowContent: i.allowContent, dropSessionID: i.dropSession})
+	stamp(stamper{identity: identity, allowContent: i.allowContent, dropSessionID: i.dropSession, pricing: i.pricing, logger: i.logger})
 
 	if signal.name == SignalLogs && endpoint == StdoutOutput {
 		i.writeLogs(writer, signal, export.(plogotlp.ExportRequest), json)

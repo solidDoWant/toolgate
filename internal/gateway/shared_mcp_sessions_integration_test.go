@@ -42,7 +42,7 @@ func (r *roundRobin) RoundTrip(request *http.Request) (*http.Response, error) {
 		request.Header[name] = values
 	}
 
-	response, err := http.DefaultTransport.RoundTrip(request)
+	response, err := testTransport.RoundTrip(request)
 	if err == nil && response.StatusCode == http.StatusNotFound {
 		r.mu.Lock()
 		r.notFound = append(r.notFound, request.Method+" "+target.Host)
@@ -255,7 +255,7 @@ func (f *mcpFixture) watchStream(t *testing.T, client user, mcpSessionID string)
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Mcp-Session-Id", mcpSessionID)
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 

@@ -93,7 +93,7 @@ func get(t *testing.T, url string, header http.Header) (int, string) {
 		request.Header[name] = values
 	}
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 
 	defer func() { _ = response.Body.Close() }()
@@ -201,7 +201,7 @@ func TestShutdownDrainsInFlightRequests(t *testing.T) {
 			return
 		}
 
-		response, err := http.DefaultClient.Do(request)
+		response, err := testClient.Do(request)
 		if err != nil {
 			inFlight <- result{err: err}
 
@@ -262,7 +262,7 @@ func TestShutdownGivesUpAfterTimeout(t *testing.T) {
 			return
 		}
 
-		response, err := http.DefaultClient.Do(request)
+		response, err := testClient.Do(request)
 		if err == nil {
 			_ = response.Body.Close()
 		}
@@ -322,7 +322,7 @@ func TestProtectedResourceMetadataIsServedWithoutAuthentication(t *testing.T) {
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, running.url(path), nil)
 			require.NoError(t, err)
 
-			response, err := http.DefaultClient.Do(request)
+			response, err := testClient.Do(request)
 			require.NoError(t, err)
 
 			defer func() { _ = response.Body.Close() }()
@@ -484,7 +484,7 @@ func TestOTLPIngestRoutesAreAbsentByDefault(t *testing.T) {
 		require.NoError(t, err)
 		request.Header.Set("Content-Type", "application/json")
 
-		response, err := http.DefaultClient.Do(request)
+		response, err := testClient.Do(request)
 		require.NoError(t, err)
 
 		_ = response.Body.Close()

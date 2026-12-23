@@ -54,6 +54,7 @@ func TestEmbedBatchesAndOrders(t *testing.T) {
 	vectors, err := client.Embed(t.Context(), texts)
 	require.NoError(t, err)
 	require.Len(t, vectors, len(texts))
+	assert.Equal(t, 8, embeddings.BatchSize)
 	assert.Equal(t, []int{embeddings.BatchSize, 1}, sizes)
 
 	for index, vector := range vectors {
@@ -275,4 +276,32 @@ func TestEmbedWithoutDemandContextDoesNotReportDemand(t *testing.T) {
 	_, err = client.Embed(t.Context(), []string{"a"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, demands.Load())
+}
+
+func TestEmbedUsesSeparateDocumentTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(120 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"index": 0, "embedding": []float32{1}}}})
+	}))
+	defer server.Close()
+
+	client, err := embeddings.New(embeddings.Options{
+		URL:             server.URL,
+		Model:           "m",
+		Timeout:         50 * time.Millisecond,
+		DocumentTimeout: 500 * time.Millisecond,
+	})
+	require.NoError(t, err)
+
+	vectors, err := client.EmbedFor(t.Context(), embeddings.OperationDocument, []string{"long doc"})
+	require.NoError(t, err)
+	require.Len(t, vectors, 1)
+
+	_, err = client.EmbedFor(t.Context(), embeddings.OperationQuery, []string{"query"})
+	require.Error(t, err)
 }

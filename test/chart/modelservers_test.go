@@ -52,6 +52,23 @@ func TestModelServersRenderAndWireTheGateway(t *testing.T) {
 	text := all.String()
 	assert.Contains(t, text, "http://"+releaseName+"-embeddings."+releaseNamespace+".svc:80")
 	assert.Contains(t, text, "HF_HUB_OFFLINE")
+	assert.Contains(t, text, "1536Mi")
+	assert.Contains(t, text, "--tokenization-workers")
+}
+
+func TestModelServerDocumentTimeoutEnv(t *testing.T) {
+	t.Parallel()
+
+	manifests := renderQuickStart(t, "--set", "config.toolSearchEmbeddings.documentTimeout=45s")
+
+	var all strings.Builder
+	for _, item := range manifests {
+		all.Write(item.raw)
+	}
+
+	text := all.String()
+	assert.Contains(t, text, "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_DOCUMENT_TIMEOUT")
+	assert.Contains(t, text, "45s")
 }
 
 func TestModelServerURLSetByTheAdminWins(t *testing.T) {

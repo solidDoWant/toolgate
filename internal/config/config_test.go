@@ -50,36 +50,38 @@ logLevel: debug
 	require.NoError(t, err)
 
 	assert.Equal(t, config.Config{
-		ListenAddress:            ":8443",
-		MetricsListenAddress:     ":9090",
-		DatabaseURL:              validDatabaseURL,
-		MigrateOnStart:           true,
-		ShutdownTimeout:          config.Duration(45 * time.Second),
-		LogLevel:                 "debug",
-		OTLPEndpoint:             "http://collector:4318",
-		OIDCIssuerURL:            "https://idp.example",
-		OIDCAudience:             config.Audiences{"toolgate"},
-		OIDCEmailClaim:           "email",
-		OIDCEmailVerifiedClaim:   "email_verified",
-		OIDCGroupsClaim:          "roles",
-		OIDCCLIClientID:          "toolgate-cli",
-		OIDCCLIScopes:            []string{"openid", "email", "profile", "offline_access"},
-		ServiceAccountNamespaces: []string{"ci", "agents"},
-		InstanceLimitPerUser:     20,
-		InstanceLimit:            200,
+		ListenAddress:                ":8443",
+		MetricsListenAddress:         ":9090",
+		DatabaseURL:                  validDatabaseURL,
+		MigrateOnStart:               true,
+		ShutdownTimeout:              config.Duration(45 * time.Second),
+		LogLevel:                     "debug",
+		OTLPEndpoint:                 "http://collector:4318",
+		TelemetryModelPricingRefresh: config.Duration(24 * time.Hour),
+		OIDCIssuerURL:                "https://idp.example",
+		OIDCAudience:                 config.Audiences{"toolgate"},
+		OIDCEmailClaim:               "email",
+		OIDCEmailVerifiedClaim:       "email_verified",
+		OIDCGroupsClaim:              "roles",
+		OIDCCLIClientID:              "toolgate-cli",
+		OIDCCLIScopes:                []string{"openid", "email", "profile", "offline_access"},
+		ServiceAccountNamespaces:     []string{"ci", "agents"},
+		InstanceLimitPerUser:         20,
+		InstanceLimit:                200,
 
-		ToolResultCacheMaxEntryBytes:    1048576,
-		ToolResultCacheMaxTemplateBytes: 67108864,
-		SessionIdleTimeout:              config.Duration(2 * time.Hour),
-		SessionResumeWindow:             config.Duration(24 * time.Hour),
-		ApprovalTimeout:                 config.Duration(10 * time.Minute),
-		StepUpMaxAge:                    config.Duration(5 * time.Minute),
-		WorkspaceKeysPrefix:             "registered",
-		PublicURL:                       "https://toolgate.example",
-		OIDCUIClientID:                  "toolgate-ui",
-		OIDCUIScopes:                    []string{"openid", "email", "profile"},
-		AdminGroup:                      "toolgate-admins",
-		ToolSearchEmbeddingsTimeout:     config.Duration(2 * time.Second),
+		ToolResultCacheMaxEntryBytes:        1048576,
+		ToolResultCacheMaxTemplateBytes:     67108864,
+		SessionIdleTimeout:                  config.Duration(2 * time.Hour),
+		SessionResumeWindow:                 config.Duration(24 * time.Hour),
+		ApprovalTimeout:                     config.Duration(10 * time.Minute),
+		StepUpMaxAge:                        config.Duration(5 * time.Minute),
+		WorkspaceKeysPrefix:                 "registered",
+		PublicURL:                           "https://toolgate.example",
+		OIDCUIClientID:                      "toolgate-ui",
+		OIDCUIScopes:                        []string{"openid", "email", "profile"},
+		AdminGroup:                          "toolgate-admins",
+		ToolSearchEmbeddingsTimeout:         config.Duration(2 * time.Second),
+		ToolSearchEmbeddingsDocumentTimeout: config.Duration(30 * time.Second),
 
 		PersistentVolumesUnusedRetention: config.Duration(720 * time.Hour),
 		PersistentVolumesLimitPerUser:    "10Gi",
@@ -880,4 +882,29 @@ func TestToolResultCacheLimitsValidation(t *testing.T) {
 			require.ErrorContains(t, err, test.wantErr)
 		})
 	}
+}
+
+func TestModelPricingSettings(t *testing.T) {
+	base := map[string]string{
+		"TOOLGATE_DATABASE_URL":    validDatabaseURL,
+		"TOOLGATE_OIDC_ISSUER_URL": "https://idp.example",
+		"TOOLGATE_OIDC_AUDIENCE":   "toolgate",
+	}
+
+	assert.Empty(t, config.Default().TelemetryModelPricingURL)
+	assert.Equal(t, config.Duration(24*time.Hour), config.Default().TelemetryModelPricingRefresh)
+
+	path := writeFile(t, "telemetry.modelPricingURL: https://models.dev/api.json\ntelemetry.modelPricingRefresh: 12h\n")
+	cfg, err := config.Load(path, envFrom(base))
+	require.NoError(t, err)
+	assert.Equal(t, "https://models.dev/api.json", cfg.TelemetryModelPricingURL)
+	assert.Equal(t, config.Duration(12*time.Hour), cfg.TelemetryModelPricingRefresh)
+
+	badURL := writeFile(t, "telemetry.modelPricingURL: ftp://models.dev/api.json\n")
+	_, err = config.Load(badURL, envFrom(base))
+	require.ErrorContains(t, err, "telemetry.modelPricingURL")
+
+	badRefresh := writeFile(t, "telemetry.modelPricingRefresh: 1m\n")
+	_, err = config.Load(badRefresh, envFrom(base))
+	require.ErrorContains(t, err, "telemetry.modelPricingRefresh")
 }

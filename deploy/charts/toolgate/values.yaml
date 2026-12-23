@@ -183,6 +183,14 @@ config:
   # when the telemetry backend may hold user content (see the telemetry
   # guide).
   allowContent: false
+  # -- URL of a models.dev-compatible JSON pricing catalog (such as
+  # `https://models.dev/api.json`) used to derive `antigravity.cost.usage`
+  # (USD) from `antigravity.token.usage`. Empty: off. Requires outbound
+  # HTTP/HTTPS egress from the gateway pods.
+  modelPricingURL: ""
+  # -- How often the gateway refreshes `config.modelPricingURL`, as a Go
+  # duration of at least `5m`.
+  modelPricingRefresh: 24h
 
   # -- How long a session can go without requests before the gateway ends it
   # and stops its per-session MCP servers, as a Go duration such as `2h`.
@@ -250,9 +258,12 @@ config:
     # -- Path of a file that holds an API key for the endpoint, mounted from a
     # Secret with `persistence`. Empty means no key.
     apiKeyFile: ""
-    # -- How long one request to the endpoint may take, as a Go duration.
-    # Empty means 2s.
+    # -- How long one search query request to the endpoint may take, as a Go
+    # duration. Empty means 2s.
     timeout: ""
+    # -- How long one background request that embeds tool descriptions may
+    # take, as a Go duration. Empty means 30s.
+    documentTimeout: ""
 
   audit:
     # -- Store audit payloads: the arguments of each tool call and approval
@@ -598,14 +609,15 @@ embeddings:
     # -- Commit of the model repository, a full 40-character SHA. The hook Job
     # downloads exactly this revision.
     modelRevision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
-    # -- Memory request equals the limit; there is no CPU limit. About 320 MiB
-    # are in use after the model is loaded and has served requests.
+    # -- Memory request equals the limit; there is no CPU limit. Idle usage
+    # is about 320 MiB after loading the model, but embedding batches of long
+    # tool descriptions peak around 850 MiB.
     resources:
       requests:
         cpu: 500m
-        memory: 768Mi
+        memory: 1536Mi
       limits:
-        memory: 768Mi
+        memory: 1536Mi
     cache:
       # -- Name of an existing PersistentVolumeClaim for the model files.
       # Recommended: an RWX claim you create, so it survives uninstall and the
@@ -670,7 +682,7 @@ dashboards:
     # `allowCrossNamespaceImport`.
     allowCrossNamespaceImport: false
   usage:
-    # -- Also create the "toolgate / Claude Code usage" dashboard. It needs
+    # -- Also create the "toolgate / Usage" dashboard. It needs
     # `config.otlpIngest` and a metrics backend, such as VictoriaMetrics, that
     # the Grafana data source reads. Needs `dashboards.enabled` or
     # `dashboards.grafanaOperator.enabled`.

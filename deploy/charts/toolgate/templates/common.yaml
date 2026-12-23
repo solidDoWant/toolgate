@@ -120,7 +120,7 @@ settings from `config`.
 {{- $env = append $env (dict "name" "TOOLGATE_INSTANCE_OMIT_OWNER_DETAILS" "value" (toString (not $ownerDetails))) -}}
 {{- $env = append $env (dict "name" "TOOLGATE_TOOL_SEARCH" "value" (toString (default false $config.toolSearch))) -}}
 {{- with $config.toolSearchEmbeddings }}
-{{- range $setting, $name := dict "url" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_URL" "model" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_MODEL" "apiKeyFile" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_API_KEY_FILE" "timeout" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_TIMEOUT" }}
+{{- range $setting, $name := dict "url" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_URL" "model" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_MODEL" "apiKeyFile" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_API_KEY_FILE" "timeout" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_TIMEOUT" "documentTimeout" "TOOLGATE_TOOL_SEARCH_EMBEDDINGS_DOCUMENT_TIMEOUT" }}
 {{- with index $.Values.config.toolSearchEmbeddings $setting }}
 {{- $env = append $env (dict "name" $name "value" .) }}
 {{- end }}
@@ -157,6 +157,12 @@ settings from `config`.
 {{- end }}
 {{- if $config.allowContent }}
 {{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_ALLOW_CONTENT" "value" "true") }}
+{{- end }}
+{{- with $config.modelPricingURL }}
+{{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_MODEL_PRICING_URL" "value" .) }}
+{{- end }}
+{{- with $config.modelPricingRefresh }}
+{{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_MODEL_PRICING_REFRESH" "value" (toString .)) }}
 {{- end }}
 {{- with $config.mcpPublicURL }}
 {{- $env = append $env (dict "name" "TOOLGATE_MCP_PUBLIC_URL" "value" .) }}

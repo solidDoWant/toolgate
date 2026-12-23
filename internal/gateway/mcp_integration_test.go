@@ -211,7 +211,7 @@ func (h headerTransport) RoundTrip(request *http.Request) (*http.Response, error
 		request.Header[name] = values
 	}
 
-	return http.DefaultTransport.RoundTrip(request)
+	return testTransport.RoundTrip(request)
 }
 
 func (f *mcpFixture) connect(t *testing.T, client user) *mcp.ClientSession {
@@ -256,7 +256,7 @@ func (f *mcpFixture) postTo(t *testing.T, url string, client user, mcpSessionID 
 		request.Header.Set("Mcp-Session-Id", mcpSessionID)
 	}
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 
@@ -384,7 +384,7 @@ func TestMCPEndpointRefusesUnauthenticated(t *testing.T) {
 	require.NoError(t, err)
 	request.Header.Set(auth.SessionHeader, "session-1")
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 
