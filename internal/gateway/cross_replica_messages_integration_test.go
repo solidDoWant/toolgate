@@ -69,7 +69,7 @@ func (s *splitTransport) RoundTrip(request *http.Request) (*http.Response, error
 		request.Header[name] = values
 	}
 
-	return http.DefaultTransport.RoundTrip(request)
+	return testTransport.RoundTrip(request)
 }
 
 func (s *splitTransport) answered() []any {
@@ -303,7 +303,7 @@ func (f *mcpFixture) openStreamOn(t *testing.T, replica string, client user, mcp
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Mcp-Session-Id", mcpSessionID)
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 

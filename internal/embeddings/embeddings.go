@@ -20,10 +20,15 @@ import (
 )
 
 const (
-	// DefaultTimeout bounds one request when Options.Timeout is zero.
+	// DefaultTimeout bounds one query request when Options.Timeout is zero.
 	DefaultTimeout = 2 * time.Second
-	// BatchSize is the number of texts sent in one request.
-	BatchSize = 32
+	// DefaultDocumentTimeout bounds one background document embedding request
+	// when Options.DocumentTimeout is zero.
+	DefaultDocumentTimeout = 30 * time.Second
+	// BatchSize is the number of texts sent in one request. The CPU image of
+	// text-embeddings-inference caps batches at 8, so larger batches are split
+	// anyway and only hold more memory while queued.
+	BatchSize = 8
 	// maxResponseBytes bounds the response body.
 	maxResponseBytes = 16 << 20
 	// maxDimensions bounds the length of one vector.
@@ -38,8 +43,11 @@ type Options struct {
 	Model string
 	// APIKey, when set, is sent as `Authorization: Bearer`.
 	APIKey string
-	// Timeout bounds each request. Zero means DefaultTimeout.
+	// Timeout bounds each query request. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// DocumentTimeout bounds each background document embedding request. Zero
+	// means DefaultDocumentTimeout.
+	DocumentTimeout time.Duration
 	// HTTPClient overrides the HTTP client; nil means a plain client.
 	HTTPClient *http.Client
 	// Now returns the current time for the circuit breaker; nil means
@@ -66,15 +74,16 @@ func WithoutDemand(ctx context.Context) context.Context {
 
 // Client calls the embeddings endpoint.
 type Client struct {
-	endpoint   string
-	model      string
-	apiKey     string
-	timeout    time.Duration
-	http       *http.Client
-	breaker    breaker
-	metrics    *Metrics
-	onDemand   func(ctx context.Context)
-	scaledDown func(ctx context.Context) bool
+	endpoint        string
+	model           string
+	apiKey          string
+	timeout         time.Duration
+	documentTimeout time.Duration
+	http            *http.Client
+	breaker         breaker
+	metrics         *Metrics
+	onDemand        func(ctx context.Context)
+	scaledDown      func(ctx context.Context) bool
 }
 
 // Metrics counts failed and skipped calls of the model endpoints. One value
@@ -109,7 +118,7 @@ func NewMetrics() *Metrics {
 }
 
 // DurationBuckets are the upper bounds, in seconds, of the request duration
-// histogram. The default request timeout is 2 s.
+// histogram. Query requests default to 2 s and document requests to 30 s.
 var DurationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10}
 
 // Duration returns the duration histogram of an operation, for tests.
@@ -146,6 +155,11 @@ func New(options Options, metrics ...*Metrics) (*Client, error) {
 		timeout = DefaultTimeout
 	}
 
+	documentTimeout := options.DocumentTimeout
+	if documentTimeout <= 0 {
+		documentTimeout = DefaultDocumentTimeout
+	}
+
 	client := options.HTTPClient
 	if client == nil {
 		client = &http.Client{}
@@ -157,15 +171,16 @@ func New(options Options, metrics ...*Metrics) (*Client, error) {
 	}
 
 	return &Client{
-		endpoint:   strings.TrimRight(options.URL, "/") + "/v1/embeddings",
-		model:      options.Model,
-		apiKey:     options.APIKey,
-		timeout:    timeout,
-		http:       client,
-		breaker:    breaker{now: valueOrNow(options.Now)},
-		metrics:    shared,
-		onDemand:   options.OnDemand,
-		scaledDown: options.ScaledDown,
+		endpoint:        strings.TrimRight(options.URL, "/") + "/v1/embeddings",
+		model:           options.Model,
+		apiKey:          options.APIKey,
+		timeout:         timeout,
+		documentTimeout: documentTimeout,
+		http:            client,
+		breaker:         breaker{now: valueOrNow(options.Now)},
+		metrics:         shared,
+		onDemand:        options.OnDemand,
+		scaledDown:      options.ScaledDown,
 	}, nil
 }
 
@@ -251,8 +266,13 @@ func (c *Client) embedBatch(ctx context.Context, operation string, texts []strin
 		return nil, ErrCircuitOpen
 	}
 
+	timeout := c.timeout
+	if operation == OperationDocument {
+		timeout = c.documentTimeout
+	}
+
 	started := time.Now()
-	vectors, err := c.callBatch(ctx, texts)
+	vectors, err := c.callBatch(ctx, timeout, texts)
 
 	c.metrics.duration.WithLabelValues(operation).Observe(time.Since(started).Seconds())
 
@@ -267,13 +287,13 @@ func (c *Client) embedBatch(ctx context.Context, operation string, texts []strin
 	return vectors, err
 }
 
-func (c *Client) callBatch(ctx context.Context, texts []string) ([][]float32, error) {
+func (c *Client) callBatch(ctx context.Context, timeout time.Duration, texts []string) ([][]float32, error) {
 	body, err := json.Marshal(request{Model: c.model, Input: texts})
 	if err != nil {
 		return nil, fmt.Errorf("encode the embeddings request: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))

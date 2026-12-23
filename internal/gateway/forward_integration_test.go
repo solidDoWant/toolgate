@@ -462,7 +462,7 @@ func TestCallInteractions(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, client, "github", "user:alice", "slow")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		calls := make(chan *mcp.CallToolResult, 1)
 
@@ -486,7 +486,7 @@ func TestCallInteractions(t *testing.T) {
 		other := fixture.connectObserved(t, alice())
 		disable(t, other.session, "github")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		awaitListChanged(t, client, before, waitTimeout)
 
 		close(upstream.release)
 
@@ -519,11 +519,11 @@ func TestCallInteractions(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		instance := fixture.enableWithTools(t, client, "github", "user:alice", "search")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		bystander := fixture.connectObserved(t, bob())
 		fixture.enableWithTools(t, bystander, "jira", "user:bob", "search")
-		require.Eventually(t, func() bool { return bystander.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		bystanderBefore := listChangedAfterEnable(t, bystander)
 
 		// What the reconciler does after the upstream announces
 		// list_changed: store the new list and notify.
@@ -541,8 +541,8 @@ func TestCallInteractions(t *testing.T) {
 			return store.Notify(t.Context(), tx, store.KindInstance, instance.ID)
 		}))
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		awaitListChanged(t, client, before, waitTimeout)
 		assert.ElementsMatch(t, append(metaToolNames, "github__search", "github__create_issue"), toolNames(t, client.session))
-		assert.Equal(t, 1, bystander.listChangedCount(), "a session not using the server got list_changed")
+		assert.Equal(t, bystanderBefore, bystander.listChangedCount(), "a session not using the server got list_changed")
 	})
 }

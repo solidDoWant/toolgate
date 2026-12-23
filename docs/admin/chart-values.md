@@ -73,8 +73,9 @@ This page is generated from `deploy/charts/toolgate/values.yaml` by `make genera
 | config.toolResultCacheMaxTemplateBytes | int | `67108864` | The most bytes of unexpired cached results that one template may hold. From `1048576` to `1073741824`, and at least `toolResultCacheMaxEntryBytes`. At the limit, new results are not cached until entries expire. Nothing is evicted. |
 | config.toolSearch | bool | `false` | Turn on tool search mode for sessions whose client sends no `X-Toolgate-Tool-Search` header. A client can still turn it on or off with that header. It only changes which tools a session lists. |
 | config.toolSearchEmbeddings.apiKeyFile | string | `""` | Path of a file that holds an API key for the endpoint, mounted from a Secret with `persistence`. Empty means no key. |
+| config.toolSearchEmbeddings.documentTimeout | string | `""` | How long one background request that embeds tool descriptions may take, as a Go duration. Empty means 30s. |
 | config.toolSearchEmbeddings.model | string | `""` | Model name sent to the endpoint, such as `BAAI/bge-small-en-v1.5`. Required when `url` is set. Changing it embeds all tools again. |
-| config.toolSearchEmbeddings.timeout | string | `""` | How long one request to the endpoint may take, as a Go duration. Empty means 2s. |
+| config.toolSearchEmbeddings.timeout | string | `""` | How long one search query request to the endpoint may take, as a Go duration. Empty means 2s. |
 | config.toolSearchEmbeddings.url | string | `""` | Base URL of an endpoint that speaks the OpenAI embeddings API (`POST <url>/v1/embeddings`), such as `http://tei.tools.svc:80`. Empty means search uses words only. |
 | config.ui.adminGroup | string | `""` | Group whose members are web UI admins. Empty means nobody is an admin. |
 | config.ui.approvalTimeout | string | `"10m"` | How long a call that needs approval waits for a person, and how long an approved request stays usable, as a Go duration from `1m` to `1h`. |
@@ -110,7 +111,7 @@ This page is generated from `deploy/charts/toolgate/values.yaml` by `make genera
 | embeddings.server.image.tag | string | `"cpu-1.9"` |  |
 | embeddings.server.model | string | `"BAAI/bge-small-en-v1.5"` | Hugging Face model the server loads. |
 | embeddings.server.modelRevision | string | `"5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"` | Commit of the model repository, a full 40-character SHA. The hook Job downloads exactly this revision. |
-| embeddings.server.resources | object | `{"limits":{"memory":"768Mi"},"requests":{"cpu":"500m","memory":"768Mi"}}` | Memory request equals the limit; there is no CPU limit. About 320 MiB are in use after the model is loaded and has served requests. |
+| embeddings.server.resources | object | `{"limits":{"memory":"1536Mi"},"requests":{"cpu":"500m","memory":"1536Mi"}}` | Memory request equals the limit; there is no CPU limit. Idle usage is about 320 MiB after loading the model, but embedding batches of long tool descriptions peak around 850 MiB. |
 | embeddings.server.scaleToZero.enabled | bool | `false` | Let the gateway scale the embeddings server to zero replicas when tool search is idle, and back to one when it is needed. The Deployment then has no `replicas` field. Can't be used with `config.toolSearchEmbeddings.url`. See `docs/admin/chart.md`. |
 | embeddings.server.scaleToZero.idleTimeout | string | `"15m"` | How long tool search must be idle before the gateway scales the server to zero. A duration in hours, minutes and seconds, such as `15m` or `1h30m`, from `1m` to `24h`. |
 | rbac.extraRules | list | `[]` | More RBAC rules for the gateway's ClusterRole, added after the default rules. Grant each extra kind a template contains `create`, `patch`, `delete`, `get`, `list` and `watch`. The admission policy still confines every write to toolgate's namespaces. |

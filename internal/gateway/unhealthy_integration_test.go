@@ -41,7 +41,7 @@ func TestUnhealthyInstance(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		instance := fixture.enableWithTools(t, client, "github", "user:alice", "slow")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		calls := make(chan *mcp.CallToolResult, 1)
 
@@ -62,7 +62,7 @@ func TestUnhealthyInstance(t *testing.T) {
 
 		fixture.setHealth(t, instance.ID, false, checkReason)
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, waitTimeout)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session), "the unhealthy instance's tools are withdrawn")
 
 		close(upstream.release)
@@ -101,7 +101,7 @@ func TestUnhealthyInstance(t *testing.T) {
 		// Healthy again: the tools come back with list_changed.
 		fixture.setHealth(t, instance.ID, true, "")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 3 }, waitTimeout, 10*time.Millisecond)
+		awaitListChanged(t, client, before, waitTimeout)
 		assert.ElementsMatch(t, append(metaToolNames, "github__slow"), toolNames(t, client.session))
 		assert.Empty(t, serverStatus(t, client.session, "github").Reason)
 		assert.Len(t, fixture.auditRows(t, "instance.health"), 2)

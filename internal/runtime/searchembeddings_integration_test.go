@@ -117,7 +117,7 @@ func TestSearchRowsEmbeddings(t *testing.T) {
 	assert.Zero(t, length)
 
 	// The endpoint is down: the sync succeeds, the row has no vector.
-	failing := &runtime.SearchRebuilder{Pool: pool, Templates: templates, Embedder: newClient("model-a")}
+	failing := &runtime.SearchRebuilder{Pool: pool, Templates: templates, Embedder: newClient("model-a"), Now: now}
 	require.NoError(t, failing.Sync(ctx))
 
 	model, length = embeddingState(t, pool, "uid-1")
@@ -134,7 +134,7 @@ func TestSearchRowsEmbeddings(t *testing.T) {
 	assert.Equal(t, 3, length)
 
 	// The model changes: a new leader embeds the row again.
-	changed := &runtime.SearchRebuilder{Pool: pool, Templates: templates, Embedder: newClient("model-b")}
+	changed := &runtime.SearchRebuilder{Pool: pool, Templates: templates, Embedder: newClient("model-b"), Now: now}
 	require.NoError(t, changed.Sync(ctx))
 
 	model, _ = embeddingState(t, pool, "uid-1")

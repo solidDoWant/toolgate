@@ -66,7 +66,7 @@ func (f *mcpFixture) openStream(t *testing.T, client user, mcpSessionID string) 
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Mcp-Session-Id", mcpSessionID)
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 

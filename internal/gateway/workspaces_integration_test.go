@@ -112,7 +112,7 @@ func (a *workspaceAPI) do(t *testing.T, client *user, method, path string, body 
 
 	request.Header.Set("Content-Type", "application/json")
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 
 	defer func() { _ = response.Body.Close() }()
