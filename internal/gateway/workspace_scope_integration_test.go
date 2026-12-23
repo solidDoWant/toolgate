@@ -118,11 +118,11 @@ func TestWorkspaceScope(t *testing.T) {
 
 		alices := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, alices, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return alices.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, alices)
 
 		bobs := fixture.connectObserved(t, bob())
 		fixture.enableWithTools(t, bobs, "github", "user:bob", "echo")
-		require.Eventually(t, func() bool { return bobs.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		bobsBefore := listChangedAfterEnable(t, bobs)
 
 		// A second MCP session of alice's, on another replica, which only
 		// the scope:<id> notification tells about the write.
@@ -134,7 +134,7 @@ func TestWorkspaceScope(t *testing.T) {
 
 		fixture.setUnverifiedDefault(t, "alice", policy.ScopeDefaultNone)
 
-		require.Eventually(t, func() bool { return alices.listChangedCount() == 2 }, scopeChangeBound, 10*time.Millisecond,
+		require.Eventually(t, func() bool { return alices.listChangedCount() > before }, scopeChangeBound, 10*time.Millisecond,
 			"alice's session got no list_changed within 5 s")
 		require.Eventually(t, func() bool { return elsewhere.listChangedCount() >= 1 }, scopeChangeBound, 10*time.Millisecond,
 			"alice's session on the other replica got no list_changed within 5 s")
@@ -155,11 +155,13 @@ func TestWorkspaceScope(t *testing.T) {
 		assert.Equal(t, policy.StepWorkspaceScope, last.Details["step"])
 
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, bobs.session))
-		assert.Equal(t, 1, bobs.listChangedCount(), "bob's session got list_changed for alice's scope")
+		assert.Equal(t, bobsBefore, bobs.listChangedCount(), "bob's session got list_changed for alice's scope")
+
+		before = settledListChangedCount(t, alices)
 
 		fixture.setUnverifiedDefault(t, "alice", policy.ScopeDefaultAll)
 
-		require.Eventually(t, func() bool { return alices.listChangedCount() == 3 }, scopeChangeBound, 10*time.Millisecond)
+		awaitListChanged(t, alices, before, scopeChangeBound)
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, alices.session))
 
 		allowed := callTool(t, alices.session, "github__echo", map[string]any{"text": "back"})

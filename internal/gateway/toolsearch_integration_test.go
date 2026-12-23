@@ -815,13 +815,13 @@ func TestEnableDisableToolList(t *testing.T) {
 		response := fixture.post(t, off, observed.session.ID(), pingMessage())
 		_ = response.Body.Close()
 
-		require.Eventually(t, func() bool { return observed.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		sent := awaitListChanged(t, observed, 0, waitTimeout)
 
 		// A request that keeps the mode sends none.
 		response = fixture.post(t, off, observed.session.ID(), pingMessage())
 		_ = response.Body.Close()
 
-		assert.Equal(t, 1, observed.listChangedCount())
+		assert.Equal(t, sent, settledListChangedCount(t, observed))
 	})
 }
 

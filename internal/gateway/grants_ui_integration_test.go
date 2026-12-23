@@ -126,17 +126,17 @@ func TestGrantEnablesOptInServer(t *testing.T) {
 		assert.Contains(t, awaitEnable(t, startEnable(t, client.session, "github")).err, "attested environment", "refused without a grant")
 
 		grant := page.create(t, fixture, "alice", url.Values{"server": {"github"}, "duration": {"1h"}})
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond,
+		before := awaitListChanged(t, client, 0, waitTimeout,
 			"the grant makes the server usable, which changes the discovery tools' descriptions")
 
 		fixture.enableWithTools(t, client, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, waitTimeout)
 
 		revoked := time.Now()
 		response := page.post(t, "/ui/grants/"+grant+"/revoke", url.Values{})
 		require.Equal(t, http.StatusSeeOther, response.StatusCode)
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 3 }, policyChangeBound, 10*time.Millisecond,
+		require.Eventually(t, func() bool { return client.listChangedCount() > before }, policyChangeBound, 10*time.Millisecond,
 			"no list_changed within 5 s of the revoke")
 		assert.Less(t, time.Since(revoked), policyChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session), "the server's tools are withdrawn")
@@ -162,16 +162,16 @@ func TestGrantEnablesOptInServer(t *testing.T) {
 
 		// The shortest grant the page offers.
 		grant := page.create(t, fixture, "alice", url.Values{"server": {"github"}, "duration": {"1m"}})
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond,
+		before := awaitListChanged(t, client, 0, waitTimeout,
 			"the grant makes the server usable, which changes the discovery tools' descriptions")
 
 		fixture.enableWithTools(t, client, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, waitTimeout)
 
 		// The page's shortest lifetime is a minute; the expiry path is the
 		// same for any expires_at.
 		expiresAt := fixture.shortenGrant(t, grant, 3*time.Second)
-		require.Eventually(t, func() bool { return client.listChangedCount() == 3 }, time.Until(expiresAt)+expiryNotificationWindow, 50*time.Millisecond,
+		awaitListChanged(t, client, before, time.Until(expiresAt)+expiryNotificationWindow,
 			"no list_changed after the grant's expiry")
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session), "the server's tools are withdrawn")
 

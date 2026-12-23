@@ -25,6 +25,7 @@ import (
 	"github.com/solidDoWant/toolgate/api/v1alpha1"
 	"github.com/solidDoWant/toolgate/internal/catalog"
 	"github.com/solidDoWant/toolgate/internal/gateway"
+	"github.com/solidDoWant/toolgate/internal/testtime"
 	"github.com/solidDoWant/toolgate/internal/testutil"
 )
 
@@ -183,8 +184,8 @@ func requirePVGone(t *testing.T, admin *kubernetes.Clientset, pvName, why string
 }
 
 // followerPod returns a gateway pod that is not the leader. Every persistent
-// volume test talks to such a pod, so that the test that kills the leader
-// does not cut the sessions of the tests that run beside it.
+// volume test talks to such a pod, so that the leader can be killed without
+// cutting the test's own session.
 func followerPod(t *testing.T, admin *kubernetes.Clientset) string {
 	t.Helper()
 
@@ -242,10 +243,16 @@ func TestPersistentVolumeKeepsDataAcrossInstances(t *testing.T) {
 	requireNote(t, alice, name, "first instance", "the new instance reads the old instance's note")
 }
 
-// TestPersistentVolumeSurvivesCrash is not parallel: it kills the leader, and
-// every other e2e test that waits on the leader would stall or fail.
+// TestPersistentVolumeSurvivesCrash has its own install because it kills the
+// leader. The install runs at the real time scale: at the scaled one, three
+// failed pings mark the instance failed for good after a few seconds, which can
+// be less than the replacement pod of a crashed server needs to start.
 func TestPersistentVolumeSurvivesCrash(t *testing.T) {
-	// Serial: it crashes the instance and counts volumes in the shared storage class.
+	t.Parallel()
+	installGateway(t, gatewayInstallOptions{Values: map[string]any{
+		"config": map[string]any{"extraEnv": harnessExtraEnv(t, map[string]string{testtime.EnvVar: "1"})},
+	}})
+
 	admin := adminClient(t)
 	kube := templateClient(t)
 	name := volumeTemplate(t, kube, "e2e-pv-crash", retainStorageClass)
