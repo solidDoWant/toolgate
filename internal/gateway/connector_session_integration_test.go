@@ -50,7 +50,7 @@ func (f *mcpFixture) deleteMCPSession(t *testing.T, client user, mcpSessionID st
 	request.Header = f.headers(t, client)
 	request.Header.Set("Mcp-Session-Id", mcpSessionID)
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 
 	_, _ = io.Copy(io.Discard, response.Body)
