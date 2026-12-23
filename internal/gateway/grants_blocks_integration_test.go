@@ -159,7 +159,7 @@ func TestGrants(t *testing.T) {
 		before := listChangedAfterEnable(t, client)
 		require.True(t, time.Now().Before(expiresAt), "the grant expired before the enable's list_changed settled")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+1 }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
+		require.Eventually(t, func() bool { return client.listChangedCount() > before }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
 			"no list_changed within 5 s of the grant's expiry")
 		assert.Less(t, time.Since(expiresAt), policyChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
@@ -196,7 +196,7 @@ func TestGrants(t *testing.T) {
 		refused := callTool(t, client.session, "github__echo", map[string]any{"text": "x"})
 		assert.True(t, refused.IsError, "the next decision loads fresh state")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+1 }, policyChangeBound, 10*time.Millisecond)
+		require.Eventually(t, func() bool { return client.listChangedCount() > before }, policyChangeBound, 10*time.Millisecond)
 		assert.Less(t, time.Since(revoked), policyChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 		assert.Equal(t, bobsBefore, bobs.listChangedCount(), "bob's stream got a list_changed for alice's revoked grant")
@@ -289,10 +289,10 @@ func TestTemporaryBlocks(t *testing.T) {
 		before := listChangedAfterEnable(t, client)
 
 		_, expiresAt := fixture.insertBlock(t, v1alpha1.RuleMatch{Tools: []string{"github__echo"}}, "Short freeze.", 3*time.Second, true)
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+1 }, policyChangeBound, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, policyChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+2 }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
+		require.Eventually(t, func() bool { return client.listChangedCount() > before }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
 			"no list_changed within 5 s of the block's expiry")
 		assert.Less(t, time.Since(expiresAt), policyChangeBound)
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, client.session))
@@ -319,11 +319,11 @@ func TestTemporaryBlocks(t *testing.T) {
 			"SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN%' AND pid <> pg_backend_pid()) AS t").Scan(&terminated))
 		require.Positive(t, terminated)
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+1 }, policyChangeBound, 10*time.Millisecond,
+		before = awaitListChanged(t, client, before, policyChangeBound,
 			"no list_changed after the LISTEN reconnect")
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == before+2 }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
+		require.Eventually(t, func() bool { return client.listChangedCount() > before }, time.Until(expiresAt)+policyChangeBound, 10*time.Millisecond,
 			"the expiry timer wasn't reset after the reconnect")
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, client.session))
 	})
@@ -339,6 +339,19 @@ func listChangedAfterEnable(t *testing.T, client *observedClient) int {
 	t.Helper()
 
 	require.Eventually(t, func() bool { return client.listChangedCount() >= 1 }, waitTimeout, 10*time.Millisecond, "no list_changed after the enable")
+
+	return settledListChangedCount(t, client)
+}
+
+// awaitListChanged waits up to bound for a list_changed after the first before
+// ones, then returns the client's count once it holds still. One change can
+// send more than one list_changed: the go-sdk joins only those that are
+// milliseconds apart, and on a busy machine one sync can take longer. So a
+// test must not wait for an exact count, which can be passed between two polls.
+func awaitListChanged(t *testing.T, client *observedClient, before int, bound time.Duration, message ...any) int {
+	t.Helper()
+
+	require.Eventually(t, func() bool { return client.listChangedCount() > before }, bound, 10*time.Millisecond, message...)
 
 	return settledListChangedCount(t, client)
 }
