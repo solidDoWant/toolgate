@@ -733,11 +733,11 @@ func TestDisableServer(t *testing.T) {
 		fixture.markReady(t, instance.ID, "search")
 		require.Empty(t, awaitEnable(t, results).err)
 		require.Contains(t, toolNames(t, client.session), "github__search")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		disable(t, client.session, "github")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		awaitListChanged(t, client, before, waitTimeout)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 		assert.Empty(t, fixture.enabledServers(t, "alice", "session-1"))
 		assert.Len(t, fixture.auditEvents(t, "server.disable", "github"), 1)

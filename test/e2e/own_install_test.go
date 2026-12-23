@@ -203,6 +203,35 @@ func installGateway(t *testing.T, options gatewayInstallOptions) *gatewayInstall
 	return &gatewayInstall{Namespace: namespace, Database: database}
 }
 
+// harnessExtraEnv returns the config.extraEnv of the harness's install with the
+// variables in changed set to new values. Chart values replace a list as a
+// whole, so an install that changes one variable must repeat the others.
+func harnessExtraEnv(t *testing.T, changed map[string]string) []any {
+	t.Helper()
+
+	var values struct {
+		Config struct {
+			ExtraEnv []map[string]any `json:"extraEnv"`
+		} `json:"config"`
+	}
+
+	require.NoError(t, yaml.Unmarshal(helmCommand(t, "get", "values", releaseName, "--namespace", harnessNamespace(), "--output", "yaml"), &values))
+
+	env := make([]any, 0, len(values.Config.ExtraEnv)+len(changed))
+
+	for _, variable := range values.Config.ExtraEnv {
+		if name, _ := variable["name"].(string); changed[name] == "" {
+			env = append(env, variable)
+		}
+	}
+
+	for name, value := range changed {
+		env = append(env, map[string]any{"name": name, "value": value})
+	}
+
+	return env
+}
+
 // harnessNamespace is the release namespace of the harness's install.
 func harnessNamespace() string {
 	if namespace := os.Getenv("TOOLGATE_E2E_NAMESPACE"); namespace != "" {
