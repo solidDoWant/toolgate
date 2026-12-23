@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -35,29 +36,40 @@ func RebuildToolSearch(ctx context.Context, tx pgx.Tx, uid string, template *v1a
 // the model name. If the endpoint fails, the rows keep an empty vector, the
 // failure is counted and logged, and the rebuild still succeeds.
 func RebuildToolSearchEmbedded(ctx context.Context, tx pgx.Tx, uid string, template *v1alpha1.MCPServerTemplate, embedder *embeddings.Client, log *slog.Logger) error {
+	_, err := rebuildToolSearchEmbedded(ctx, tx, uid, template, embedder, log)
+
+	return err
+}
+
+func rebuildToolSearchEmbedded(ctx context.Context, tx pgx.Tx, uid string, template *v1alpha1.MCPServerTemplate, embedder *embeddings.Client, log *slog.Logger) (error, error) {
 	queries := db.New(tx)
 
 	if err := queries.LockToolSearch(ctx, uid); err != nil {
-		return fmt.Errorf("lock tool search of template %s: %w", uid, err)
+		return nil, fmt.Errorf("lock tool search of template %s: %w", uid, err)
 	}
 
 	if err := queries.DeleteToolSearchForTemplate(ctx, uid); err != nil {
-		return fmt.Errorf("delete tool search of template %s: %w", uid, err)
+		return nil, fmt.Errorf("delete tool search of template %s: %w", uid, err)
 	}
 
+	var embedErr error
+
 	if template != nil {
-		if err := insertToolSearch(ctx, queries, uid, template, embedder, log); err != nil {
-			return err
+		var err error
+
+		embedErr, err = insertToolSearch(ctx, queries, uid, template, embedder, log)
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return store.Notify(ctx, tx, store.KindToolSearch, uid)
+	return embedErr, store.Notify(ctx, tx, store.KindToolSearch, uid)
 }
 
-func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, template *v1alpha1.MCPServerTemplate, embedder *embeddings.Client, log *slog.Logger) error {
+func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, template *v1alpha1.MCPServerTemplate, embedder *embeddings.Client, log *slog.Logger) (error, error) {
 	rows, err := queries.ListToolCatalogForTemplate(ctx, uid)
 	if err != nil {
-		return fmt.Errorf("list tool catalog of template %s: %w", uid, err)
+		return nil, fmt.Errorf("list tool catalog of template %s: %w", uid, err)
 	}
 
 	learned := make([]toolcatalog.Learned, 0, len(rows))
@@ -67,11 +79,11 @@ func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, temp
 
 	upstream, generation, found, err := toolcatalog.CatalogListGeneration(template, learned)
 	if err != nil {
-		return fmt.Errorf("catalog list of template %s: %w", uid, err)
+		return nil, fmt.Errorf("catalog list of template %s: %w", uid, err)
 	}
 
 	if !found {
-		return nil
+		return nil, nil
 	}
 
 	curated := toolcatalog.Curate(template, upstream)
@@ -82,7 +94,10 @@ func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, temp
 		partsOf[index] = toolcatalog.SearchPartsOf(template, tool)
 	}
 
-	model := ""
+	var (
+		model    string
+		embedErr error
+	)
 
 	if embedder != nil && len(curated) > 0 {
 		texts := make([]string, len(curated))
@@ -92,6 +107,7 @@ func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, temp
 
 		embedded, err := embedder.EmbedFor(ctx, embeddings.OperationDocument, texts)
 		if err != nil {
+			embedErr = err
 			embedder.CountError("document", err)
 
 			if log != nil {
@@ -110,11 +126,24 @@ func insertToolSearch(ctx context.Context, queries *db.Queries, uid string, temp
 			SourceGeneration: generation, UpstreamName: tool.UpstreamName, ExposedName: tool.ExposedName,
 			Embedding: embeddings.FormatVector(vectors[index]), EmbeddingModel: model, NamePart: parts.Name, DescriptionPart: parts.Description, ServerPart: parts.Server, InputPart: parts.Input,
 		}); err != nil {
-			return fmt.Errorf("insert tool search row %s of template %s: %w", tool.UpstreamName, uid, err)
+			return nil, fmt.Errorf("insert tool search row %s of template %s: %w", tool.UpstreamName, uid, err)
 		}
 	}
 
-	return nil
+	return embedErr, nil
+}
+
+const (
+	// embedBackoffInitial is the delay before retrying embedding a template
+	// after its first failure.
+	embedBackoffInitial = 30 * time.Second
+	// embedBackoffMax caps the exponential backoff between embedding retries.
+	embedBackoffMax = 30 * time.Minute
+)
+
+type embedBackoff struct {
+	failures int
+	nextTry  time.Time
 }
 
 // SearchRebuilder keeps the search rows current from template changes. It
@@ -140,8 +169,12 @@ type SearchRebuilder struct {
 	Log    *slog.Logger
 	// Embedder embeds the rows' documents; nil means words only.
 	Embedder *embeddings.Client
+	// Now returns the current time for embedding retry backoff; nil means
+	// time.Now.
+	Now func() time.Time
 
-	built map[string]string
+	built   map[string]string
+	backoff map[string]embedBackoff
 }
 
 // Run syncs once, then after each template change and each Interval, until
@@ -150,6 +183,7 @@ type SearchRebuilder struct {
 // gets the Lease.
 func (r *SearchRebuilder) Run(ctx context.Context) error {
 	r.built = nil
+	r.backoff = nil
 
 	if r.Loaded != nil {
 		select {
@@ -223,7 +257,9 @@ func (r *SearchRebuilder) Sync(ctx context.Context) error {
 			continue
 		}
 
-		if err := r.rebuild(ctx, uid, template); err != nil {
+		delete(r.backoff, uid)
+
+		if _, err := r.rebuild(ctx, uid, template); err != nil {
 			return err
 		}
 
@@ -249,11 +285,12 @@ func (r *SearchRebuilder) Sync(ctx context.Context) error {
 			continue
 		}
 
-		if err := r.rebuild(ctx, uid, nil); err != nil {
+		if _, err := r.rebuild(ctx, uid, nil); err != nil {
 			return err
 		}
 
 		delete(r.built, uid)
+		delete(r.backoff, uid)
 	}
 
 	return nil
@@ -265,6 +302,20 @@ func (r *SearchRebuilder) Sync(ctx context.Context) error {
 // left for the next one.
 func (r *SearchRebuilder) embedStale(ctx context.Context, current map[string]*v1alpha1.MCPServerTemplate, rebuilt map[string]bool) error {
 	if r.Embedder == nil {
+		return nil
+	}
+
+	hasEligible := false
+
+	for uid := range current {
+		if !rebuilt[uid] && !r.shouldSkipEmbed(uid) {
+			hasEligible = true
+
+			break
+		}
+	}
+
+	if !hasEligible {
 		return nil
 	}
 
@@ -284,14 +335,72 @@ func (r *SearchRebuilder) embedStale(ctx context.Context, current map[string]*v1
 	}
 
 	for _, uid := range uids {
-		if template := current[uid]; template != nil && !rebuilt[uid] {
-			if err := r.rebuild(ctx, uid, template); err != nil {
-				return err
-			}
+		template := current[uid]
+		if template == nil || rebuilt[uid] || r.shouldSkipEmbed(uid) {
+			continue
+		}
+
+		embedErr, err := r.rebuild(ctx, uid, template)
+		if err != nil {
+			return err
+		}
+
+		if errors.Is(embedErr, embeddings.ErrCircuitOpen) || errors.Is(embedErr, embeddings.ErrScaledDown) {
+			break
 		}
 	}
 
 	return nil
+}
+
+func (r *SearchRebuilder) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+
+	return time.Now()
+}
+
+func (r *SearchRebuilder) shouldSkipEmbed(uid string) bool {
+	entry, ok := r.backoff[uid]
+	if !ok {
+		return false
+	}
+
+	return r.now().Before(entry.nextTry)
+}
+
+func (r *SearchRebuilder) recordEmbedResult(uid string, embedErr error) {
+	if errors.Is(embedErr, embeddings.ErrCircuitOpen) || errors.Is(embedErr, embeddings.ErrScaledDown) {
+		return
+	}
+
+	if r.backoff == nil {
+		r.backoff = map[string]embedBackoff{}
+	}
+
+	if embedErr == nil {
+		delete(r.backoff, uid)
+
+		return
+	}
+
+	entry := r.backoff[uid]
+	entry.failures++
+
+	delay := embedBackoffInitial
+	for range entry.failures - 1 {
+		if delay >= embedBackoffMax/2 {
+			delay = embedBackoffMax
+
+			break
+		}
+
+		delay *= 2
+	}
+
+	entry.nextTry = r.now().Add(delay)
+	r.backoff[uid] = entry
 }
 
 func (r *SearchRebuilder) fingerprint(template *v1alpha1.MCPServerTemplate) string {
@@ -302,18 +411,28 @@ func (r *SearchRebuilder) fingerprint(template *v1alpha1.MCPServerTemplate) stri
 	return searchFingerprint(template) + "|" + r.Embedder.Model()
 }
 
-func (r *SearchRebuilder) rebuild(ctx context.Context, uid string, template *v1alpha1.MCPServerTemplate) error {
+func (r *SearchRebuilder) rebuild(ctx context.Context, uid string, template *v1alpha1.MCPServerTemplate) (error, error) {
 	if r.Fence != nil && !r.Fence.HoldsLease() {
-		return ErrNotLeader
+		return nil, ErrNotLeader
 	}
+
+	var embedErr error
 
 	if err := pgx.BeginFunc(ctx, r.Pool, func(tx pgx.Tx) error {
-		return RebuildToolSearchEmbedded(ctx, tx, uid, template, r.Embedder, r.Log)
+		var err error
+
+		embedErr, err = rebuildToolSearchEmbedded(ctx, tx, uid, template, r.Embedder, r.Log)
+
+		return err
 	}); err != nil {
-		return fmt.Errorf("rebuild tool search of template %s: %w", uid, err)
+		return nil, fmt.Errorf("rebuild tool search of template %s: %w", uid, err)
 	}
 
-	return nil
+	if template != nil && r.Embedder != nil {
+		r.recordEmbedResult(uid, embedErr)
+	}
+
+	return embedErr, nil
 }
 
 // searchFingerprint covers what a template event can change in the rows: the

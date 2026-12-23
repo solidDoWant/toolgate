@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -55,6 +56,9 @@ func StartBrowser(tb testing.TB, extra ...chromedp.ExecAllocatorOption) context.
 		// CI runners and containers don't allow Chromium's sandbox; the
 		// browser only opens the test's own pages.
 		chromedp.NoSandbox,
+		// The default of 30 seconds is too short on a CI machine that runs every
+		// stage at once.
+		chromedp.StartTimeout(2*time.Minute),
 		// Containers get a 64 MiB /dev/shm, too small for Chromium, which then
 		// aborts; /tmp has room.
 		chromedp.Flag("disable-dev-shm-usage", true),

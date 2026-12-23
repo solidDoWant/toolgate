@@ -140,7 +140,7 @@ spec:
       containers:
         - name: server
           image: {{ $image | quote }}
-          args: [--model-id, /models/{{ $entry.dir }}, --port, "80"]
+          args: [--model-id, /models/{{ $entry.dir }}, --port, "80", --tokenization-workers, "2"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
             - {name: HUGGINGFACE_HUB_CACHE, value: /tmp/hf}

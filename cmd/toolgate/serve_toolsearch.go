@@ -34,7 +34,8 @@ func newToolSearchEmbedder(cfg config.Config, metrics *embeddings.Metrics, onDem
 	client, err := embeddings.New(embeddings.Options{
 		URL: cfg.ToolSearchEmbeddingsURL, Model: cfg.ToolSearchEmbeddingsModel,
 		APIKey: apiKey, Timeout: time.Duration(cfg.ToolSearchEmbeddingsTimeout),
-		OnDemand: onDemand, ScaledDown: scaledDown,
+		DocumentTimeout: time.Duration(cfg.ToolSearchEmbeddingsDocumentTimeout),
+		OnDemand:        onDemand, ScaledDown: scaledDown,
 	}, metrics)
 	if err != nil {
 		return nil, fmt.Errorf("tool search embeddings: %w", err)
