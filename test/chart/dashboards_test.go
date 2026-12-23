@@ -395,6 +395,16 @@ type usagePanel struct {
 		Defaults struct {
 			Unit string `json:"unit"`
 		} `json:"defaults"`
+		Overrides []struct {
+			Matcher struct {
+				ID      string `json:"id"`
+				Options any    `json:"options"`
+			} `json:"matcher"`
+			Properties []struct {
+				ID    string `json:"id"`
+				Value any    `json:"value"`
+			} `json:"properties"`
+		} `json:"overrides"`
 	} `json:"fieldConfig"`
 	Options struct {
 		Legend struct {
@@ -507,6 +517,16 @@ func TestUsageDashboardJoinsTitlesOnSessionAndUser(t *testing.T) {
 		assert.Contains(t, expr, `on ("session.id", "user.id") group_left ("session.title")`, panel.Title)
 		assert.Contains(t, expr, `or on ("session.id", "user.id")`, panel.Title, "sessions without a title still show")
 		assert.Contains(t, expr, `topk by ("session.id", "user.id") (1, tlast_over_time(`, panel.Title, "the newest title wins")
+
+		// Grafana also shows noValue in each empty cell, so without this a
+		// session with no title gets the text for an empty table.
+		require.Len(t, panel.FieldConfig.Overrides, 1, panel.Title)
+		override := panel.FieldConfig.Overrides[0]
+		assert.Equal(t, "byName", override.Matcher.ID, panel.Title)
+		assert.Equal(t, "Title", override.Matcher.Options, panel.Title)
+		require.Len(t, override.Properties, 1, panel.Title)
+		assert.Equal(t, "noValue", override.Properties[0].ID, panel.Title)
+		assert.Empty(t, override.Properties[0].Value, panel.Title)
 	}
 
 	assert.Equal(t, 2, sessionTables)

@@ -750,7 +750,20 @@
           "unit": "short",
           "noValue": "This table needs session.id on the metrics. If the gateway setting telemetry.dropSessionIdFromMetrics is true, it is empty: read the sessions from the logs instead."
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Title"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true
@@ -823,7 +836,20 @@
           "unit": "currencyUSD",
           "noValue": "This table needs session.id on the metrics. If the gateway setting telemetry.dropSessionIdFromMetrics is true, it is empty: read the sessions from the logs instead."
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Title"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true

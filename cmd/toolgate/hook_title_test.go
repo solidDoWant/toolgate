@@ -67,8 +67,8 @@ func titleHookSetup(t *testing.T, env environment, transcriptLines ...string) (*
 	env.set("TOOLGATE_GATEWAY", server.URL)
 	env.set("TOOLGATE_TOKEN_COMMAND", "echo "+commandJWT("hook", time.Now().Add(time.Hour)))
 	env.set("TOOLGATE_WORKSPACE", "dev-box")
+	// No OTEL_* variable: Claude Code removes them from the env of hooks.
 	env.set("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
-	env.set("OTEL_METRICS_EXPORTER", "otlp")
 
 	path := filepath.Join(t.TempDir(), hookSession+".jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(transcriptLines, "\n")+"\n"), 0o600))
@@ -165,6 +165,20 @@ func TestSessionEndHookSendsARenameMadeWithoutAnotherTurn(t *testing.T) {
 
 	title, _ := request.Metrics().ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics().At(0).Gauge().DataPoints().At(0).Attributes().Get(titlemetric.AttributeTitle)
 	assert.Equal(t, "My name", title.Str())
+}
+
+func TestStopHookSendsTheTitleWhenTheExporterIsVisible(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv{}
+
+	gateway, transcript := titleHookSetup(t, env, titleRecord("ai-title", "aiTitle", "Fix the login redirect"))
+	env.set("OTEL_METRICS_EXPORTER", "console, otlp")
+
+	runTitleHook(t, env, "stop", hookStdin(hookSession, transcript))
+
+	requests, _ := gateway.seen()
+	assert.Len(t, requests, 1)
 }
 
 func TestTitleHooksSendNothingWhenTelemetryIsOff(t *testing.T) {
@@ -281,7 +295,6 @@ func TestStopHookGivesUpOnASlowGatewayWithinItsTimeout(t *testing.T) {
 	env.set("TOOLGATE_TOKEN_COMMAND", "echo "+commandJWT("hook", time.Now().Add(time.Hour)))
 	env.set("TOOLGATE_WORKSPACE", "dev-box")
 	env.set("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
-	env.set("OTEL_METRICS_EXPORTER", "otlp")
 
 	transcript := filepath.Join(t.TempDir(), "t.jsonl")
 	require.NoError(t, os.WriteFile(transcript, []byte(titleRecord("ai-title", "aiTitle", "Slow")+"\n"), 0o600))
