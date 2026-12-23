@@ -90,7 +90,7 @@ startup_script = <<-EOT
 EOT
 ```
 
-To pin a release version for Antigravity, install from its tag path instead, for example `https://github.com/solidDoWant/toolgate/tree/v0.5.0/plugin`. The agent token file has mode 0600. The command does not need the `CODER_AGENT_TOKEN` variable. `CODER_AGENT_URL` stays in the environment of the helpers and of `toolgate mcp`, so the command can use it.
+To pin a release version for Antigravity, install from its tag path instead, for example `https://github.com/solidDoWant/toolgate/tree/v0.5.1/plugin`. The agent token file has mode 0600. The command does not need the `CODER_AGENT_TOKEN` variable. `CODER_AGENT_URL` stays in the environment of the helpers and of `toolgate mcp`, so the command can use it.
 
 To attest the workspace as well, add `--attestation-token-file` or `--attestation-token-request` to the `toolgate configure` command. See [workspace attestation](workspace-attestation.md).
 

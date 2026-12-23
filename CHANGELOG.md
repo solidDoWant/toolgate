@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.1
+
+toolgate is a gateway that you run yourself, between AI coding clients and MCP servers. An MCP server gives the client tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This patch release can estimate the cost of Google Antigravity sessions, repairs the usage dashboard, and makes tool search work with long tool descriptions.
+
+To install toolgate:
+
+- Admins install the Helm chart `oci://ghcr.io/soliddowant/charts/toolgate`, version `0.5.1`. The chart runs the image `ghcr.io/soliddowant/toolgate:0.5.1`. Follow `docs/admin/quick-start.md`.
+- Users open the Quick setup page of the web UI (`/ui/setup`) and run the command that it shows, for example `curl -fsSL https://toolgate.example.com/install.sh | sh`. The script installs the `toolgate` command, the Claude Code plugin when `claude` is present, and the Antigravity plugin when `agy` is present. You can also download the `toolgate` command from the files of this release, put it on your `PATH`, and install the Claude Code plugin with `claude plugin marketplace add solidDoWant/toolgate` and `claude plugin install toolgate@toolgate`, or the Antigravity plugin with `agy plugin install https://github.com/solidDoWant/toolgate/tree/master/plugin`. Follow `docs/user/README.md`.
+
+### Upgrade notes for admins
+
+- Make sure that your cluster has room for the bundled embeddings server, if you use it. Its default memory request and limit are now 1536 MiB, up from 768 MiB, because long tool descriptions could use more than the old limit. If you raised `embeddings.server.resources` yourself for this reason, you can remove that setting. ([#961](https://github.com/solidDoWant/toolgate/pull/961))
+
+### Telemetry and dashboards
+
+- The gateway can now estimate what Antigravity sessions cost. Set `config.modelPricingURL` to a price list in the format of models.dev, for example `https://models.dev/api.json`. The gateway then adds the metric `antigravity.cost.usage`, in US dollars. It reads the price list again every 24 hours; change this with `config.modelPricingRefresh`. The setting is empty by default, so the gateway estimates no cost and makes no request. If you turn it on, the gateway must be able to reach the URL. ([#956](https://github.com/solidDoWant/toolgate/pull/956))
+- The usage dashboard works again with VictoriaMetrics. Its queries had an invalid escape, which VictoriaMetrics refuses. The cost panels now cover both Claude Code and Antigravity. ([#956](https://github.com/solidDoWant/toolgate/pull/956))
+
+### Fixes
+
+- Tool search now embeds long tool descriptions without a timeout. A background request that embeds descriptions may take 30 seconds, and `config.toolSearchEmbeddings.documentTimeout` changes this limit. A search query keeps its limit of 2 seconds. The gateway also sends fewer descriptions in each request, and waits longer between attempts when a server's descriptions fail again and again. ([#961](https://github.com/solidDoWant/toolgate/pull/961))
+
+Internal work: more reliable tests, release files in the shared CI pipeline, and a test dependency update. ([#957](https://github.com/solidDoWant/toolgate/pull/957), [#958](https://github.com/solidDoWant/toolgate/pull/958), [#959](https://github.com/solidDoWant/toolgate/pull/959), [#960](https://github.com/solidDoWant/toolgate/pull/960), [#964](https://github.com/solidDoWant/toolgate/pull/964), [#965](https://github.com/solidDoWant/toolgate/pull/965))
+
+### Known issues
+
+- None.
+
 ## 0.5.0
 
 toolgate is a gateway that you run yourself, between AI coding clients and MCP servers. An MCP server gives the client tools, for example to read GitHub issues. toolgate starts each server on Kubernetes when a session needs it. It checks every tool call against the rules of the admin, and it records every decision in an audit log. This minor release adds support for Google Antigravity alongside Claude Code. It adds settings profiles for each client, Antigravity token usage and session titles, a usage dashboard for both clients, and support for several installs in one cluster. It also upgrades Go to 1.27.5 and updates dependencies.
