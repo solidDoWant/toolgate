@@ -84,15 +84,15 @@ func TestRuleChanges(t *testing.T) {
 
 		alices := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, alices, "github", "user:alice", "echo", "sized")
-		require.Eventually(t, func() bool { return alices.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, alices)
 
 		bobs := fixture.connectObserved(t, bob())
 		fixture.enableWithTools(t, bobs, "github", "user:bob", "echo", "sized")
-		require.Eventually(t, func() bool { return bobs.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		bobsBefore := listChangedAfterEnable(t, bobs)
 
 		require.NoError(t, fixture.rules.Set(blockToolFor("alice", "github__echo", "Echo is off for alice.")))
 
-		require.Eventually(t, func() bool { return alices.listChangedCount() == 2 }, ruleChangeBound, 10*time.Millisecond,
+		awaitListChanged(t, alices, before, ruleChangeBound,
 			"alice's session got no list_changed within 5 s")
 		assert.ElementsMatch(t, append(metaToolNames, "github__sized"), toolNames(t, alices.session))
 
@@ -101,7 +101,7 @@ func TestRuleChanges(t *testing.T) {
 		assert.Contains(t, resultText(refused), "Echo is off for alice.")
 
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo", "github__sized"), toolNames(t, bobs.session))
-		assert.Equal(t, 1, bobs.listChangedCount(), "bob's session got list_changed for alice's rule")
+		assert.Equal(t, bobsBefore, bobs.listChangedCount(), "bob's session got list_changed for alice's rule")
 
 		allowed := callTool(t, bobs.session, "github__echo", map[string]any{"text": "still here"})
 		require.False(t, allowed.IsError, resultText(allowed))
@@ -115,15 +115,15 @@ func TestRuleChanges(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, client, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		rule := blockServer("github")
 		require.NoError(t, fixture.rules.Set(rule))
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, ruleChangeBound, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, ruleChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
 		fixture.rules.Delete(types.NamespacedName{Namespace: rule.Namespace, Name: rule.Name})
-		require.Eventually(t, func() bool { return client.listChangedCount() == 3 }, ruleChangeBound, 10*time.Millisecond)
+		awaitListChanged(t, client, before, ruleChangeBound)
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, client.session))
 
 		result := callTool(t, client.session, "github__echo", map[string]any{"text": "back"})
@@ -138,16 +138,16 @@ func TestRuleChanges(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, client, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		expires := time.Now().Add(2 * time.Second)
 		rule := blockServer("github")
 		rule.Spec.Expires = &metav1.Time{Time: expires}
 		require.NoError(t, fixture.rules.Set(rule))
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, ruleChangeBound, 10*time.Millisecond)
+		before = awaitListChanged(t, client, before, ruleChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 3 }, time.Until(expires)+ruleChangeBound, 10*time.Millisecond,
+		awaitListChanged(t, client, before, time.Until(expires)+ruleChangeBound,
 			"no list_changed when the rule expired")
 		assert.ElementsMatch(t, append(metaToolNames, "github__echo"), toolNames(t, client.session))
 	})
@@ -159,13 +159,13 @@ func TestRuleChanges(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, client, "github", "user:alice", "slow")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		calls := startCall(t, client.session, "github__slow")
 		awaitStarted(t, upstream)
 
 		require.NoError(t, fixture.rules.Set(blockServer("github")))
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, ruleChangeBound, 10*time.Millisecond)
+		awaitListChanged(t, client, before, ruleChangeBound)
 
 		close(upstream.release)
 
@@ -191,7 +191,7 @@ func TestAccessAndFailureChanges(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		fixture.enableWithTools(t, client, "github", "user:alice", "echo")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		// The template's access changes in the informer cache.
 		changed := fixture.catalogTemplate(t, "github").DeepCopy()
@@ -203,7 +203,7 @@ func TestAccessAndFailureChanges(t *testing.T) {
 		assert.True(t, refused.IsError)
 		assert.Contains(t, resultText(refused), "You don't have access to server \"github\".")
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, ruleChangeBound, 10*time.Millisecond)
+		awaitListChanged(t, client, before, ruleChangeBound)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
 		decisions := fixture.auditRows(t, "tool.decision")
@@ -218,7 +218,7 @@ func TestAccessAndFailureChanges(t *testing.T) {
 
 		client := fixture.connectObserved(t, alice())
 		instance := fixture.enableWithTools(t, client, "github", "user:alice", "slow")
-		require.Eventually(t, func() bool { return client.listChangedCount() == 1 }, waitTimeout, 10*time.Millisecond)
+		before := listChangedAfterEnable(t, client)
 
 		calls := startCall(t, client.session, "github__slow")
 		awaitStarted(t, upstream)
@@ -233,7 +233,7 @@ func TestAccessAndFailureChanges(t *testing.T) {
 			return store.Notify(t.Context(), tx, store.KindInstance, instance.ID)
 		}))
 
-		require.Eventually(t, func() bool { return client.listChangedCount() == 2 }, waitTimeout, 10*time.Millisecond)
+		awaitListChanged(t, client, before, waitTimeout)
 		assert.ElementsMatch(t, metaToolNames, toolNames(t, client.session))
 
 		close(upstream.release)
