@@ -36,8 +36,10 @@ type titleHookInput struct {
 	Cwd            string `json:"cwd"`
 }
 
-// telemetryOn reports whether Claude Code's metrics go to OTLP in this
-// session, from the env that Claude Code passes to its hooks.
+// telemetryOn reports whether Claude Code's telemetry is on in this session,
+// from the env that Claude Code passes to its hooks. Claude Code 2.1.128 and
+// later removes every OTEL_* variable from that env, so a missing exporter
+// says nothing; one that is set and isn't OTLP still means off.
 func telemetryOn(getenv func(string) string) bool {
 	switch strings.ToLower(strings.TrimSpace(getenv("CLAUDE_CODE_ENABLE_TELEMETRY"))) {
 	case "1", "true":
@@ -45,7 +47,12 @@ func telemetryOn(getenv func(string) string) bool {
 		return false
 	}
 
-	exporters := strings.Split(getenv("OTEL_METRICS_EXPORTER"), ",")
+	exporter := strings.TrimSpace(getenv("OTEL_METRICS_EXPORTER"))
+	if exporter == "" {
+		return true
+	}
+
+	exporters := strings.Split(exporter, ",")
 	for index := range exporters {
 		exporters[index] = strings.TrimSpace(exporters[index])
 	}
