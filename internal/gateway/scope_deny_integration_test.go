@@ -90,7 +90,7 @@ func (a *workspaceAPI) sessionsList(t *testing.T, client user) sessionsapi.List 
 
 	request.Header = a.fixture.headers(t, client)
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := testClient.Do(request)
 	require.NoError(t, err)
 
 	defer func() { _ = response.Body.Close() }()
