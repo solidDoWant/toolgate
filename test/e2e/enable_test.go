@@ -249,6 +249,15 @@ func forwardToGateway(t *testing.T, admin *kubernetes.Clientset, pod string) str
 	return fmt.Sprintf("http://127.0.0.1:%d%s", ports[0].Local, gateway.MCPPath)
 }
 
+// portForwardTransport disables HTTP keep-alives so requests over Kubernetes
+// port-forwards do not reuse a stale pooled connection and fail with EOF.
+var portForwardTransport = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+
+	return transport
+}()
+
 // bearerTransport adds a user's token and session header to every request.
 type bearerTransport struct{ header http.Header }
 
@@ -258,7 +267,7 @@ func (b bearerTransport) RoundTrip(request *http.Request) (*http.Response, error
 		request.Header[name] = values
 	}
 
-	return http.DefaultTransport.RoundTrip(request)
+	return portForwardTransport.RoundTrip(request)
 }
 
 // gatewaySession is an MCP client session with the gateway that records
