@@ -41,6 +41,7 @@ import (
 	"github.com/solidDoWant/toolgate/internal/store/db"
 	"github.com/solidDoWant/toolgate/internal/telemetry"
 	"github.com/solidDoWant/toolgate/internal/telemetry/ingest"
+	"github.com/solidDoWant/toolgate/internal/telemetry/pricing"
 	"github.com/solidDoWant/toolgate/internal/testtime"
 	"github.com/solidDoWant/toolgate/internal/tokenexchange"
 	"github.com/solidDoWant/toolgate/internal/ui"
@@ -296,7 +297,7 @@ func serve(parent context.Context, getenv func(string) string, args []string, st
 	// to another replica while requests in progress finish.
 	server.RegisterOnShutdown(mcpHandler.Shutdown)
 
-	if err := registerOTLPIngest(server, cfg, authenticator, logger); err != nil {
+	if err := registerOTLPIngest(ctx, server, cfg, authenticator, logger); err != nil {
 		logger.Error("gateway failed to start", "error", err)
 
 		return 1
@@ -516,11 +517,25 @@ func registerSecretsAPI(server *gateway.Server, cfg config.Config, authenticator
 // registerOTLPIngest serves the OTLP ingest routes behind authentication when
 // otlpIngest is on. Without it the routes are not registered, so they answer
 // 404.
-func registerOTLPIngest(server *gateway.Server, cfg config.Config, authenticator *lazyAuthenticator,
-	logger *slog.Logger,
+func registerOTLPIngest(ctx context.Context, server *gateway.Server, cfg config.Config,
+	authenticator *lazyAuthenticator, logger *slog.Logger,
 ) error {
 	if !cfg.OTLPIngest {
 		return nil
+	}
+
+	var modelPricing pricing.Lookup
+
+	if cfg.TelemetryModelPricingURL != "" {
+		catalog := pricing.NewCatalog(pricing.Options{
+			URL:     cfg.TelemetryModelPricingURL,
+			Refresh: time.Duration(cfg.TelemetryModelPricingRefresh),
+			Logger:  logger,
+		})
+		pricingCtx, stopPricing := context.WithCancel(ctx)
+		server.RegisterOnShutdown(stopPricing)
+		catalog.Start(pricingCtx)
+		modelPricing = catalog
 	}
 
 	otlp := ingest.New(ingest.Options{
@@ -531,6 +546,7 @@ func registerOTLPIngest(server *gateway.Server, cfg config.Config, authenticator
 		},
 		DropSessionIDFromMetrics: cfg.TelemetryDropSessionIDFromMetrics,
 		AllowContent:             cfg.TelemetryAllowContent,
+		Pricing:                  modelPricing,
 		Logger:                   logger,
 	})
 	otlp.Register(server.Handle, func(next http.Handler) http.Handler {

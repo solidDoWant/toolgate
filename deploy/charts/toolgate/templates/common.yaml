@@ -158,6 +158,12 @@ settings from `config`.
 {{- if $config.allowContent }}
 {{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_ALLOW_CONTENT" "value" "true") }}
 {{- end }}
+{{- with $config.modelPricingURL }}
+{{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_MODEL_PRICING_URL" "value" .) }}
+{{- end }}
+{{- with $config.modelPricingRefresh }}
+{{- $env = append $env (dict "name" "TOOLGATE_TELEMETRY_MODEL_PRICING_REFRESH" "value" (toString .)) }}
+{{- end }}
 {{- with $config.mcpPublicURL }}
 {{- $env = append $env (dict "name" "TOOLGATE_MCP_PUBLIC_URL" "value" .) }}
 {{- end }}

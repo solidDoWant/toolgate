@@ -183,6 +183,14 @@ config:
   # when the telemetry backend may hold user content (see the telemetry
   # guide).
   allowContent: false
+  # -- URL of a models.dev-compatible JSON pricing catalog (such as
+  # `https://models.dev/api.json`) used to derive `antigravity.cost.usage`
+  # (USD) from `antigravity.token.usage`. Empty: off. Requires outbound
+  # HTTP/HTTPS egress from the gateway pods.
+  modelPricingURL: ""
+  # -- How often the gateway refreshes `config.modelPricingURL`, as a Go
+  # duration of at least `5m`.
+  modelPricingRefresh: 24h
 
   # -- How long a session can go without requests before the gateway ends it
   # and stops its per-session MCP servers, as a Go duration such as `2h`.
@@ -674,7 +682,7 @@ dashboards:
     # `allowCrossNamespaceImport`.
     allowCrossNamespaceImport: false
   usage:
-    # -- Also create the "toolgate / Claude Code usage" dashboard. It needs
+    # -- Also create the "toolgate / Usage" dashboard. It needs
     # `config.otlpIngest` and a metrics backend, such as VictoriaMetrics, that
     # the Grafana data source reads. Needs `dashboards.enabled` or
     # `dashboards.grafanaOperator.enabled`.
