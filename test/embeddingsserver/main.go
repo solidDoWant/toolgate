@@ -34,6 +34,7 @@ func main() {
 	flags := flag.NewFlagSet("embeddingsserver", flag.ExitOnError)
 	port := flags.Int("port", 80, "listen port")
 	_ = flags.String("model-id", "", "ignored; accepted for the chart's arguments")
+	_ = flags.Int("tokenization-workers", 0, "ignored; accepted for the chart's arguments")
 	_ = flags.Parse(os.Args[1:])
 
 	started := time.Now()
